@@ -1,6 +1,8 @@
 {
   "expo": {
     "name": "RefundRadar",
+    "icon": "./assets/icon.png",
+    "web": { "favicon": "./assets/icon.png" },
     "slug": "refundradar",
     "version": "1.0.0",
     "userInterfaceStyle": "light",

@@ -1,3 +1,8 @@
+import { pickScreenshot, type Draft } from "./data";
+import { readCSV } from "./data";
+import { parseStatement, suggestions, type Credit } from "./statement";
+import { Access, modes, RecoveryScreen } from "./Access";
+import { recovery } from "./recovery";
 import React, { useEffect, useState, useRef } from "react";
 import {
   View,
@@ -5,6 +10,7 @@ import {
   ScrollView,
   Pressable,
   TextInput,
+  Image,
   Modal,
   useWindowDimensions,
   ActivityIndicator,
@@ -18,7 +24,6 @@ import {
   Inter_700Bold,
 } from "@expo-google-fonts/inter";
 import {
-  Radar,
   House,
   ReceiptText,
   ChartNoAxesColumn,
@@ -255,7 +260,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1, backgroundColor: "#f6f9f7" }}>
-        {fonts || error ? <Dashboard /> : <ActivityIndicator />}
+        {fonts || error ? (
+          recovery ? (
+            <RecoveryScreen />
+          ) : (
+            <Dashboard />
+          )
+        ) : (
+          <ActivityIndicator />
+        )}
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -321,12 +334,14 @@ function Dashboard() {
     }
   }
   useEffect(() => {
+    let activeUser: string | undefined;
     const { data } = auth.onAuthStateChange((event, session) => {
       if (
         event === "INITIAL_SESSION" ||
         event === "SIGNED_OUT" ||
-        (event === "SIGNED_IN" && session?.user.email !== user)
+        (event === "SIGNED_IN" && session?.user.id !== activeUser)
       ) {
+        activeUser = session?.user.id;
         const email = session?.user.email || "";
         setTimeout(() => sync(email), 0);
       }
@@ -343,6 +358,45 @@ function Dashboard() {
       note(e instanceof Error ? e.message : "Please try again.");
     } finally {
       wait(false);
+    }
+  }
+  async function changeCredit(
+    r: Refund,
+    { bank_reference, posted_on, amount_paise }: Credit,
+    linked: boolean,
+  ) {
+    const credit = { bank_reference, posted_on, amount_paise };
+    const version = generation.current;
+    let updated: Refund[];
+    if (user) {
+      await request("/refunds/" + r.id + "/credit", {
+        ...credit,
+        prior_received: r.received_paise,
+        linked,
+      });
+      updated = await loadRefunds();
+    } else {
+      const credits = r.credits || [];
+      updated = records.map((item) =>
+        item.id !== r.id
+          ? item
+          : {
+              ...r,
+              credits: linked
+                ? [...credits, credit]
+                : credits.filter((c) => c.bank_reference !== bank_reference),
+              received_paise:
+                r.received_paise + (linked ? amount_paise : -amount_paise),
+            },
+      );
+    }
+    if (version !== generation.current) return;
+    set(updated);
+    if (modal === "Refund details") {
+      const current = updated.find((item) => item.id === r.id);
+      select(current);
+      if (current) edit({ credited: String(current.received_paise / 100) });
+      else show("");
     }
   }
   const visible = records.filter(
@@ -368,12 +422,7 @@ function Dashboard() {
     select(r);
     open("Refund details", { credited: String(r.received_paise / 100) });
   };
-  const field = (
-    key: string,
-    label: string,
-    placeholder: string,
-    secret = false,
-  ) => (
+  const field = (key: string, label: string, placeholder: string) => (
     <View style={{ gap: 7 }}>
       <T size={13} w={600}>
         {label}
@@ -381,7 +430,7 @@ function Dashboard() {
       <TextInput
         accessibilityLabel={label}
         autoCapitalize="none"
-        secureTextEntry={secret}
+
         value={fields[key] || ""}
         onChangeText={(v) => edit((prev) => ({ ...prev, [key]: v }))}
         placeholder={placeholder}
@@ -458,7 +507,10 @@ function Dashboard() {
   );
   const brand = (
     <View style={{ ...row, gap: 8 }}>
-      <Radar color={green} size={30} strokeWidth={2.3} />
+      <Image
+        source={require("./assets/icon.png")}
+        style={{ width: 34, height: 34, borderRadius: 10 }}
+      />
       <T w={700} size={20}>
         RefundRadar
       </T>
@@ -555,7 +607,7 @@ function Dashboard() {
           soft
           label="Import CSV"
           icon={<Upload size={17} color={ink} />}
-          on={() => open("Import refunds")}
+          on={() => open("Import CSV")}
         />
       </View>
       <View style={{ flex: 1 }}>
@@ -864,6 +916,13 @@ function Dashboard() {
                 on={() => open("Edit profile", { name })}
               />
             )}
+            {user && (
+              <Button
+                soft
+                label="Change password"
+                on={() => open("Change password")}
+              />
+            )}
             {sessionButton}
           </View>
         )}
@@ -945,8 +1004,79 @@ function Dashboard() {
                   {p === period && <Check color={green} />}
                 </Pressable>
               ))}
-            {modal === "Add refund" && (
+            {modal === "Read refund" && (
+              <ReadRefund
+                busy={busy}
+                run={run}
+                clear={() => note("")}
+                review={(draft) => {
+                  const {
+                    merchant,
+                    amount,
+                    due,
+                    reference,
+                    status,
+                    timeline,
+                    category,
+                  } = draft;
+                  open("Review refund", {
+                    merchant: merchant || "",
+                    amount: amount || "",
+                    due: due || "",
+                    reference: reference || "",
+                    summary: [
+                      category,
+                      timeline,
+                      status !== "unknown" ? status : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  });
+                }}
+              />
+            )}
+            {(modal === "Add refund" || modal === "Review refund") && (
               <>
+                {modal === "Add refund" ? (
+                  user ? (
+                    <Button
+                      soft
+                      disabled={busy}
+                      label="Read screenshot or message"
+                      on={() => open("Read refund")}
+                    />
+                  ) : (
+                    <T c={gray}>
+                      Sign in to extract details from a screenshot or message.
+                    </T>
+                  )
+                ) : (
+                  <>
+                    <T c={green} w={600}>
+                      {fields.summary || "Extracted details"}
+                    </T>
+                    <T c={gray}>
+                      Check each field. Only explicit due dates are filled in.
+                      Saving creates a pending refund. Confirm received money
+                      separately.
+                    </T>
+                    {records.some(
+                      (r) =>
+                        r.merchant.toLowerCase() ===
+                          fields.merchant.trim().toLowerCase() &&
+                        ((fields.reference.trim() &&
+                          r.reference?.toLowerCase() ===
+                            fields.reference.trim().toLowerCase()) ||
+                          r.expected_paise ===
+                            Math.round(Number(fields.amount) * 100)),
+                    ) && (
+                      <T c="#ab402f">
+                        Possible duplicate. Check your existing refunds before
+                        saving.
+                      </T>
+                    )}
+                  </>
+                )}
                 {field("merchant", "Merchant", "Amazon")}
                 {field("amount", "Expected amount (₹)", "499.00")}
                 {field("due", "Expected date (optional)", "YYYY-MM-DD")}
@@ -967,6 +1097,20 @@ function Dashboard() {
                         fields.reference || "",
                         fields.id,
                       );
+                      if (
+                        modal === "Review refund" &&
+                        r.reference &&
+                        records.some(
+                          (x) =>
+                            x.merchant.toLowerCase() ===
+                              r.merchant.toLowerCase() &&
+                            x.reference?.toLowerCase() ===
+                              r.reference?.toLowerCase(),
+                        )
+                      )
+                        throw Error(
+                          "You already track this merchant and reference.",
+                        );
                       edit({ ...fields, id: r.id });
                       await save([r]);
                     })
@@ -999,6 +1143,19 @@ function Dashboard() {
                     <T w={600}>{value}</T>
                   </View>
                 ))}
+                {selected.credits?.map((c) => (
+                  <View key={c.bank_reference} style={{ gap: 6 }}>
+                    <T>
+                      {c.posted_on} · {c.bank_reference}
+                    </T>
+                    <Button
+                      soft
+                      disabled={busy}
+                      label={"Unlink " + cash(c.amount_paise)}
+                      on={() => run(() => changeCredit(selected, c, false))}
+                    />
+                  </View>
+                ))}
                 {field("credited", "Total received so far (₹)", "0")}
                 <T c={gray} size={12}>
                   Use the total credited to your account, including any earlier
@@ -1010,6 +1167,16 @@ function Dashboard() {
                   on={() =>
                     run(async () => {
                       const amount = paise(fields.credited);
+                      if (
+                        amount <
+                        (selected.credits || []).reduce(
+                          (sum, c) => sum + c.amount_paise,
+                          0,
+                        )
+                      )
+                        throw Error(
+                          "Unlink statement credits before reducing the total below them.",
+                        );
                       if (amount > selected.expected_paise)
                         throw Error("The total exceeds this refund.");
                       if (user)
@@ -1029,6 +1196,31 @@ function Dashboard() {
                   }
                 />
               </>
+            )}
+            {modal === "Import CSV" && (
+              <>
+                <Button
+                  label="Bank statement"
+                  on={() => open("Bank statement")}
+                />
+                <T c={gray}>Find payments against existing refunds.</T>
+                <Button
+                  soft
+                  label="Expected refunds"
+                  on={() => open("Import refunds")}
+                />
+                <T c={gray}>Add new refunds to track.</T>
+              </>
+            )}
+            {modal === "Bank statement" && (
+              <StatementReview
+                records={records}
+                demo={!user}
+                busy={busy}
+                run={run}
+                change={changeCredit}
+                clear={() => note("")}
+              />
             )}
             {modal === "Import refunds" && (
               <>
@@ -1095,42 +1287,11 @@ function Dashboard() {
                 />
               </>
             )}
-            {["Sign in", "Create account"].includes(modal) && (
-              <>
-                <T c={gray}>Your personal ledger is separate from the demo.</T>
-                {field("email", "Email", "you@example.com")}
-                {field("password", "Password", "Your password", true)}
-                <Button
-                  disabled={busy}
-                  label={modal}
-                  on={() =>
-                    run(async () => {
-                      const credentials = {
-                        email: fields.email?.trim() || "",
-                        password: fields.password || "",
-                      };
-                      if (!credentials.email || !credentials.password)
-                        throw Error("Enter your email and password.");
-                      const { data, error } =
-                        modal === "Sign in"
-                          ? await auth.signInWithPassword(credentials)
-                          : await auth.signUp(credentials);
-                      if (error) throw error;
-                      if (!data.session) {
-                        open("Sign in", { email: credentials.email });
-                        note("Check your email to confirm your account.");
-                      }
-                    })
-                  }
-                />
-                <Button
-                  soft
-                  label={modal === "Sign in" ? "Create account" : "Sign in"}
-                  on={() =>
-                    open(modal === "Sign in" ? "Create account" : "Sign in")
-                  }
-                />
-              </>
+            {modes.some((mode) => mode === modal) && (
+              <Access
+                initial={modal as (typeof modes)[number]}
+                onTitle={show}
+              />
             )}
             {!!message && <T c="#ab402f">{message}</T>}
             {busy && <ActivityIndicator color={green} />}
@@ -1138,5 +1299,292 @@ function Dashboard() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+function StatementReview({
+  records,
+  demo,
+  busy,
+  run,
+  change,
+  clear,
+}: {
+  records: Refund[];
+  demo: boolean;
+  busy: boolean;
+  run: (fn: () => Promise<void>) => void;
+  change: (r: Refund, c: Credit, linked: boolean) => Promise<void>;
+  clear: () => void;
+}) {
+  const [report, setReport] = useState<ReturnType<typeof parseStatement>>();
+  const [index, move] = useState(0);
+  const entry = report?.entries[index];
+  const owner =
+    entry &&
+    records.find((r) =>
+      r.credits?.some((c) => c.bank_reference === entry.bank_reference),
+    );
+  const prior = owner?.credits?.find(
+    (c) => c.bank_reference === entry?.bank_reference,
+  );
+  function read(sample = false) {
+    run(async () => {
+      const raw = sample
+        ? "Date,Description,Reference,Credit,Debit\n2026-12-10,Flipkart OD3291,TX100,1000,\n2026-12-11,Myntra,TX101,1299,\n2026-12-12,Salary,TX102,50000,\n2026-12-13,Coffee,TX103,,100"
+        : await readCSV();
+      if (raw === null) return;
+      setReport(parseStatement(raw));
+      move(0);
+    });
+  }
+  return (
+    <>
+      {!report && (
+        <>
+          <T>
+            Use Date, Description, Reference and Credit columns. Each credit
+            needs a unique bank reference.
+          </T>
+          <T c={gray}>
+            CSV up to 1 MB · 5,000 rows. Your file stays on this device. Only
+            confirmed amounts, dates and bank references are saved
+            {demo ? " in this demo session" : " to your account"}.
+          </T>
+        </>
+      )}
+      {report && (
+        <T c={gray}>
+          {report.entries.length} credits · {report.skipped} skipped ·{" "}
+          {report.duplicates} duplicates
+        </T>
+      )}
+      {entry && (
+        <>
+          <View style={between}>
+            <Button
+              soft
+              disabled={busy || !index}
+              label="Previous"
+              on={() => {
+                clear();
+                move(index - 1);
+              }}
+            />
+            <T>
+              {index + 1} / {report!.entries.length}
+            </T>
+            <Button
+              soft
+              disabled={busy || index + 1 === report!.entries.length}
+              label="Next"
+              on={() => {
+                clear();
+                move(index + 1);
+              }}
+            />
+          </View>
+          <T size={28} w={700}>
+            {cash(entry.amount_paise)}
+          </T>
+          <T>{entry.description}</T>
+          <T c={gray}>
+            {entry.posted_on} · {entry.bank_reference}
+          </T>
+          {owner && prior ? (
+            prior.amount_paise !== entry.amount_paise ||
+            prior.posted_on !== entry.posted_on ? (
+              <T>
+                This reference is already linked to a different payment. Check
+                your statement.
+              </T>
+            ) : (
+              <>
+                <T c={green} w={700}>
+                  Linked to {owner.merchant} · {cash(remaining(owner))}{" "}
+                  outstanding
+                </T>
+                <Button
+                  soft
+                  disabled={busy}
+                  label="Undo link"
+                  on={() => run(() => change(owner, entry, false))}
+                />
+              </>
+            )
+          ) : (
+            <Matches
+              entry={entry}
+              records={records}
+              busy={busy}
+              confirm={(r) => run(() => change(r, entry, true))}
+            />
+          )}
+        </>
+      )}
+      <Button
+        soft={!!report}
+        disabled={busy}
+        label="Choose CSV"
+        on={() => read()}
+      />
+      {demo && (
+        <Button
+          soft
+          disabled={busy}
+          label="Try sample statement"
+          on={() => read(true)}
+        />
+      )}
+    </>
+  );
+}
+function Matches({
+  entry,
+  records,
+  busy,
+  confirm,
+}: {
+  entry: import("./statement").Entry;
+  records: Refund[];
+  busy: boolean;
+  confirm: (r: Refund) => void;
+}) {
+  const matches = suggestions(entry, records);
+  if (!matches.length)
+    return (
+      <T>
+        No matching merchant or reference with enough outstanding. This credit
+        will stay unlinked.
+      </T>
+    );
+  return (
+    <>
+      <T c={gray}>
+        Check the details first. Confirming adds to the received total. Skip
+        payments you already recorded manually.
+      </T>
+      {matches.map(({ refund: r, reason }) => (
+        <View
+          key={r.id}
+          style={{
+            gap: 7,
+            borderTopWidth: 1,
+            borderColor: line,
+            paddingTop: 12,
+          }}
+        >
+          <T w={700}>
+            {r.merchant} · {r.reference}
+          </T>
+          <T c={gray}>{reason}</T>
+          <T>
+            {cash(remaining(r))} outstanding →{" "}
+            {cash(remaining(r) - entry.amount_paise)} left
+          </T>
+          <Button
+            disabled={busy}
+            label={"Confirm " + cash(entry.amount_paise)}
+            on={() => confirm(r)}
+          />
+        </View>
+      ))}
+    </>
+  );
+}
+
+function ReadRefund({
+  busy,
+  run,
+  clear,
+  review,
+}: {
+  busy: boolean;
+  run: (fn: () => Promise<void>) => void;
+  clear: () => void;
+  review: (draft: Draft) => void;
+}) {
+  const [text, write] = useState("");
+  const [photo, choose] = useState<{ name: string; image: string } | null>(
+    null,
+  );
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  function extract(gemini: boolean) {
+    run(async () => {
+      const result: Draft = await request(
+        "/extract",
+        photo ? { image: photo.image, gemini } : { text: text.trim(), gemini },
+      );
+      if (active.current) review(result);
+    });
+  }
+  return (
+    <>
+      <T w={600}>One refund per message</T>
+      <T c={gray}>
+        Crop out account numbers, OTPs and other personal details before
+        sharing.
+      </T>
+      {photo ? (
+        <>
+          <T>{photo.name}</T>
+          <Button
+            soft
+            disabled={busy}
+            label="Remove screenshot"
+            on={() => {
+              choose(null);
+              clear();
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <TextInput
+            accessibilityLabel="Refund message"
+            multiline
+            editable={!busy}
+            value={text}
+            maxLength={12000}
+            placeholder="Paste a refund SMS or email here"
+            placeholderTextColor="#849590"
+            style={{ ...input, height: 125, textAlignVertical: "top" }}
+            onChangeText={(v) => {
+              clear();
+              write(v);
+            }}
+          />
+          {!text.trim() && (
+            <Button
+              soft
+              disabled={busy}
+              label="Choose screenshot from Files"
+              on={() => run(async () => choose(await pickScreenshot()))}
+            />
+          )}
+        </>
+      )}
+      <T size={12} c={gray}>
+        Use local extraction for personal refunds. Gemini sends your message or
+        image to Google. Use only synthetic examples with the free tier.
+      </T>
+      <Button
+        label={busy ? "Reading…" : "Extract locally"}
+        disabled={busy || (!photo && !text.trim())}
+        on={() => extract(false)}
+      />
+      <Button
+        soft
+        label="Extract with Gemini"
+        disabled={busy || (!photo && !text.trim())}
+        on={() => extract(true)}
+      />
+    </>
   );
 }

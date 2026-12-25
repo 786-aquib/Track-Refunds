@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     postgres_password: SecretStr | None = None
     database_url: SecretStr | None = None
     supabase_url: str | None = None
+    google_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-3.1-flash-lite"
 
     def connection_url(self) -> URL:
         if self.database_url:

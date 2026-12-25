@@ -56,3 +56,32 @@ For physical devices, set EXPO_PUBLIC_API_URL to a reachable API ending in /api/
 Run `npm ci --legacy-peer-deps` and `npm run web` in mobile/.
 The local web origin is http://localhost:8081. Demo changes reset on reload.
 Sign in to persist refunds and manual confirmations through the backend.
+
+### Local password recovery
+
+Run `npm run recovery` from mobile/ and keep it running. The Supabase Site URL
+for local development is http://localhost:3000/. Open the reset email on the same
+Mac, set a new password and return to the app to sign in. The recovery page uses
+a temporary session in memory. Signed-in users can use Profile → Change password.
+For a hosted build, configure EXPO_PUBLIC_RECOVERY_URL and allow that exact HTTPS
+URL in Supabase Auth before building. This flow uses Supabase's default recovery
+email link and implicit flow.
+
+### Match statement credits
+
+Choose **Import CSV → Bank statement**. In demo mode, try the sample statement. For your own CSV use up to 5,000 rows and 1 MB, with dates in DD/MM/YYYY or YYYY-MM-DD and amounts in rupees.
+
+```csv
+Date,Description,Reference,Credit
+10/12/2026,Flipkart OD3291,TX100,1000.00
+```
+
+Use a unique bank reference per credit. A blank credit means no deposit. Alternatively use Amount and Type (CR or DR) instead of Credit. The app checks for a merchant or order reference in the description or an exact reference match, and excludes amounts over the outstanding balance. Review each suggestion before confirming. Skip payments already counted manually. Undo from the statement or unlink from refund details.
+
+Parsing happens locally. Confirming sends the bank reference, date and amount with the target refund and prior received total. The app does not upload the file or narration. Run Alembic through revision 004 before using this feature.
+
+### Extract refund details
+
+Sign in and choose Add refund → Read screenshot or message. Paste a single INR refund notice or choose a JPEG/PNG from Files (4 MB, 16 MP maximum). Review and edit before saving. Status, category and relative timelines are preview hints only. Received funds require separate confirmation.
+
+Run uv sync in backend after updating dependencies. Local mode uses the backend with Apple Vision on macOS for screenshots and pattern matching for text. On other platforms local mode supports text only. Gemini mode sends the selected content to Google. Use synthetic examples only on the free tier. The default model is gemini-3.1-flash-lite (override with GEMINI_MODEL). Set GOOGLE_API_KEY in the root .env and restart the API. Never include it in Expo. LangGraph tracing is disabled for extraction.

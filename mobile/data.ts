@@ -28,13 +28,25 @@ export async function request(path: string, body?: object) {
   const { data } = await auth.getSession();
   if (!data.session) throw Error("Please sign in again.");
   const res = await fetch(api + path, {
-    method: body ? "PUT" : "GET",
+    method: path === "/extract" ? "POST" : body ? "PUT" : "GET",
     headers: {
       Authorization: "Bearer " + data.session.access_token,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
   });
+  if (path === "/extract" && !res.ok) {
+    const problem = await res.json().catch(() => null);
+    throw Error(
+      typeof problem?.detail === "string"
+        ? problem.detail
+        : "Check your message or screenshot and try again.",
+    );
+  }
+  if (res.status === 409) {
+    const problem = await res.json();
+    throw Error(problem.detail);
+  }
   if (!res.ok)
     throw Error(
       "Could not complete this request. Check your connection and details. HTTP " +
@@ -51,6 +63,7 @@ export async function loadRefunds() {
   }
 }
 export type Refund = {
+  credits?: import("./statement").Credit[];
   id: string;
   merchant: string;
   expected_paise: number;
@@ -151,15 +164,19 @@ export const samples: Refund[] = [
     created_at: day(-i),
   };
 });
-export async function pick() {
+export async function readCSV() {
   const result = await Picker.getDocumentAsync({ type: "*/*" });
-  if (result.canceled) return [];
+  if (result.canceled) return null;
   const asset = result.assets[0];
   if (!asset.name.toLowerCase().endsWith(".csv") || (asset.size || 0) > 1000000)
     throw Error("Choose a CSV under 1 MB.");
-  const raw = asset.file
+  return asset.file
     ? await asset.file.text()
     : await new File(asset.uri).text();
+}
+export async function pick() {
+  const raw = await readCSV();
+  if (raw === null) return [];
   const parsed = Papa.parse<Record<string, string>>(raw, {
     header: true,
     skipEmptyLines: "greedy",
@@ -188,3 +205,32 @@ export async function pick() {
     }),
   );
 }
+
+export async function pickScreenshot() {
+  const result = await Picker.getDocumentAsync({
+    type: ["image/jpeg", "image/png"],
+    base64: false,
+  });
+  if (result.canceled) return null;
+  const a = result.assets[0];
+  if ((a.size || 0) > 4000000) throw Error("Choose a PNG or JPEG up to 4 MB.");
+  if (!a.file) return { name: a.name, image: await new File(a.uri).base64() };
+  const file = a.file;
+  const image = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(Error("Could not read this file."));
+    reader.readAsDataURL(file);
+  });
+  return { name: a.name, image };
+}
+
+export type Draft = {
+  merchant: string | null;
+  amount: string | null;
+  reference: string | null;
+  due: string | null;
+  status: string;
+  timeline: string | null;
+  category: string | null;
+};

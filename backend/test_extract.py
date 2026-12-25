@@ -1,0 +1,80 @@
+import base64
+import io
+import sys
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw, ImageFont
+from app.main import app
+from app.auth import current_user
+from app.db import settings
+
+message = (
+    "Amazon refund of INR 2,499 for order #402-881 initiated within 5-7 business days"
+)
+
+
+class ExtractionTest(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        app.dependency_overrides[current_user] = uuid4
+        self.addCleanup(app.dependency_overrides.pop, current_user)
+
+    def send(self, **kwargs):
+        return self.client.post("/api/v1/extract", json=kwargs)
+
+    def test_text(self):
+        response = self.send(text=message)
+        self.assertEqual(
+            response.json(),
+            dict(
+                merchant="Amazon",
+                amount="2499",
+                reference="402-881",
+                timeline="5-7 business days",
+                due=None,
+                category="Shopping",
+                status="initiated",
+            ),
+        )
+        self.assertIsNone(self.send(text=message + " cost Rs. 4500").json()["amount"])
+        self.assertEqual(self.send(text="Hello").status_code, 400)
+        self.assertEqual(self.send(image="not an image").status_code, 400)
+        with patch.object(settings, "google_api_key", None):
+            self.assertEqual(self.send(text=message, gemini=True).status_code, 503)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple Vision")
+    def test_image(self):
+        image = Image.new("RGB", (1650, 220), "white")
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 36)
+        ImageDraw.Draw(image).text((35, 75), message, fill="black", font=font)
+        data = io.BytesIO()
+        image.save(data, "PNG")
+        result = self.send(image=base64.b64encode(data.getvalue()).decode()).json()
+        self.assertEqual(result.get("merchant"), "Amazon", result)
+        self.assertEqual(result["amount"], "2499")
+
+    def test_provider(self):
+        from pydantic import SecretStr
+
+        sample = self.send(text=message).json()
+        import json
+
+        with (
+            patch.object(settings, "google_api_key", SecretStr("fake")),
+            patch("app.extract.httpx.post") as post,
+        ):
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {
+                "candidates": [{"content": {"parts": [{"text": json.dumps(sample)}]}}]
+            }
+            self.assertEqual(self.send(text=message, gemini=True).json(), sample)
+            self.assertEqual(
+                post.call_args.kwargs["json"]["contents"][0]["parts"],
+                [{"text": message}],
+            )
+            self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "fake")
+            post.return_value.status_code = 429
+            self.assertEqual(self.send(text=message, gemini=True).status_code, 429)

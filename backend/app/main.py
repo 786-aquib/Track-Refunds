@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.auth import current_user, keys
 from app.db import engine
 from app.ledger import router
+from app.extract import router as extraction_router
 
 app = FastAPI(title="RefundRadar API", version="0.2.0")
 
@@ -14,7 +15,7 @@ app = FastAPI(title="RefundRadar API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:8081", "http://127.0.0.1:8081"],
-    allow_methods=["GET", "PUT"],
+    allow_methods=["GET", "PUT", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -40,3 +41,4 @@ def me(user_id: UUID = Depends(current_user)):
 
 
 app.include_router(router)
+app.include_router(extraction_router)

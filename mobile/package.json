@@ -31,7 +31,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "recovery": "expo export --platform web && python3 -m http.server 3000 --bind 127.0.0.1 --directory dist"
   },
   "private": true
 }
