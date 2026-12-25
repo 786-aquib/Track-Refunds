@@ -1,0 +1,39 @@
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL, create_engine, make_url
+from sqlalchemy.pool import NullPool
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[2] / ".env",
+        env_ignore_empty=True,
+        extra="ignore",
+    )
+    postgres_password: SecretStr | None = None
+    database_url: SecretStr | None = None
+    supabase_url: str | None = None
+
+    def connection_url(self) -> URL:
+        if self.database_url:
+            return make_url(self.database_url.get_secret_value()).set(drivername="postgresql+psycopg")
+        if not self.postgres_password:
+            raise RuntimeError("Configure POSTGRES_PASSWORD or DATABASE_URL")
+        return URL.create(
+            "postgresql+psycopg",
+            username="refundradar",
+            password=self.postgres_password.get_secret_value(),
+            host="127.0.0.1",
+            port=54329,
+            database="refundradar",
+        )
+
+
+settings = Settings()
+engine = create_engine(
+    settings.connection_url(),
+    poolclass=NullPool,
+    connect_args={"connect_timeout": 5, "prepare_threshold": None},
+)

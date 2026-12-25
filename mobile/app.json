@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "RefundRadar",
+    "slug": "refundradar",
+    "version": "1.0.0",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-secure-store"]
+  }
+}
