@@ -107,6 +107,8 @@ def notice(ticket: UUID):
         <p>Backsy requests read-only access across your mailbox to find refund notices and bank credits.</p>
         <p>Backsy’s hosted server processes matching emails. It does not send them to Gemini or store email bodies.
         It stores encrypted access credentials and review details. You can disconnect in Gmail discovery.</p>
+        <p>Review data covers up to 30 days. Monitoring is off until enabled. Disconnect in Backsy to remove the link and review data.</p>
+        <p><a href="https://backsy-refunds.vercel.app/privacy">Privacy policy</a> · <a href="https://backsy-refunds.vercel.app/terms">Terms</a></p>
         <p>Continue only if you started this request in your own app. Never share the pairing code.</p>
         <a style="display:inline-block;padding:12px 24px;background:#b5fa66;border-radius:28px;color:inherit"
         href="/api/v1/gmail/start?ticket={ticket}">Continue to Google</a>
@@ -244,6 +246,46 @@ def pair(owner: Owner, body: Pair):
     raise HTTPException(400, "Incorrect or expired code. Restart Google sign-in.")
 
 
+def recent(report, now=None):
+    cutoff = (time() if now is None else now) - DAYS
+    return {
+        **report,
+        "seen": {key: ts for key, ts in report.get("seen", {}).items() if ts >= cutoff},
+        "items": [item for item in report.get("items", []) if item["timestamp"] >= cutoff],
+    }
+
+
+def expire_reviews():
+    # Process encrypted reports in batches, even for paused connections.
+    cursor = UUID(int=0)
+    while True:
+        with engine.begin() as db:
+            rows = db.execute(text("""SELECT user_id,report FROM gmail_links
+                WHERE report IS NOT NULL AND user_id>:cursor ORDER BY user_id
+                LIMIT 25 FOR UPDATE SKIP LOCKED"""), {"cursor": cursor}).all()
+            for row in rows:
+                cursor = row.user_id
+                try:
+                    original = read(row.report)
+                    clean = recent(original)
+                except Exception:
+                    log.warning("Unable to check an encrypted Gmail report")
+                    continue
+                if clean != original:
+                    db.execute(text("UPDATE gmail_links SET report=:r WHERE user_id=:u"),
+                               dict(r=seal(clean) if clean["seen"] or clean["items"] else None, u=cursor))
+        if len(rows) < 25:
+            return
+
+
+@router.post("/clear")
+def clear_review(owner: Owner):
+    with engine.begin() as db:
+        db.execute(text("""UPDATE gmail_links SET monitoring=false,report=NULL,
+                   problem=NULL,synced_at=NULL WHERE user_id=:u"""), dict(u=owner))
+    return {"ok": True}
+
+
 @router.get("/status")
 def status(owner: Owner, response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -253,7 +295,7 @@ def status(owner: Owner, response: Response):
         ).first()
     if not link:
         return {"configured": configured(), "connected": False}
-    report = read(link.report) if link.report else {}
+    report = recent(read(link.report)) if link.report else {}
     return dict(
         configured=True,
         connected=True,
@@ -369,8 +411,12 @@ def poll():
 
 
 async def loop():
+    next_expiry = 0
     while True:
         try:
+            if time() >= next_expiry:
+                next_expiry = time() + 3600
+                await asyncio.to_thread(expire_reviews)
             await asyncio.to_thread(poll)
         except Exception:
             log.warning("Gmail polling temporarily unavailable")

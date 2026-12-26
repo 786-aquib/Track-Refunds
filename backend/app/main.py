@@ -14,7 +14,7 @@ from app.ledger import router
 from app.reconcile import router as reconciliation_router
 from app.extract import router as extraction_router
 
-app = FastAPI(title="Backsy API", version="0.5.0", lifespan=gmail.lifespan)
+app = FastAPI(title="Backsy API", version="0.6.0", lifespan=gmail.lifespan)
 
 
 app.add_middleware(

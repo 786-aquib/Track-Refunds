@@ -150,6 +150,18 @@ class GmailTest(TestCase):
             app.dependency_overrides[current_user] = lambda: uuid4()
             self.assertFalse(c.get(path + "status").json()["connected"])
             app.dependency_overrides[current_user] = lambda: owner
+            self.assertEqual(c.post(path + "clear").status_code, 200)
+            clean = c.get(path + "status").json()
+            self.assertTrue(clean["connected"])
+            self.assertFalse(clean["monitoring"])
+            self.assertEqual((clean["count"],clean["items"]), (0, []))
             self.assertEqual(c.post(path + "disconnect").status_code, 200)
             self.assertFalse(c.get(path + "status").json()["connected"])
             db.rollback()
+
+
+class PrivacyTests(TestCase):
+    def test_expiry_boundary(self):
+        now = gmail.DAYS + 100
+        data = {"seen":{"old":99,"current":100},"items":[{"timestamp":99},{"timestamp":100}]}
+        assert gmail.recent(data,now) == {"seen":{"current":100},"items":[{"timestamp":100}]}
