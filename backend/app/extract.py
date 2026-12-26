@@ -3,7 +3,10 @@ import base64
 from datetime import date, datetime
 import io
 import re
-import sys
+from shutil import which
+from importlib.util import find_spec
+import subprocess
+from threading import BoundedSemaphore
 from typing import Literal, TypedDict
 
 from fastapi import APIRouter, HTTPException
@@ -66,11 +69,30 @@ def prepare(state: State):
         ) from None
 
 
+_ocr_slot = BoundedSemaphore(1)
+
+
+def screenshot_available():
+    return bool(which("tesseract") or find_spec("Vision"))
+
+
 def recognize(image: bytes):
-    if sys.platform != "darwin":
-        raise HTTPException(
-            503, "Local screenshot reading requires a Mac server. Try text or Gemini."
-        )
+    if which("tesseract"):
+        if not _ocr_slot.acquire(blocking=False):
+            raise HTTPException(429, "Screenshot reader busy. Please retry shortly.")
+        try:
+            result = subprocess.run(
+                ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
+                input=image, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                check=True, timeout=12,
+            )
+            return result.stdout.decode("utf-8", errors="replace")[:12000]
+        except (OSError, subprocess.SubprocessError):
+            raise HTTPException(422, "Could not read this screenshot. Try pasting text.") from None
+        finally:
+            _ocr_slot.release()
+    if not find_spec("Vision"):
+        raise HTTPException(503, "Paste the refund text or choose Gemini for a synthetic example.")
     import Vision
     from Foundation import NSData
 
@@ -147,7 +169,7 @@ def local(state: State):
 
 def gemini(state: State):
     if not settings.google_api_key:
-        raise HTTPException(503, "Gemini is not configured. Try local extraction.")
+        raise HTTPException(503, "Gemini is not configured. Try reading without Gemini.")
     part = (
         {"text": state["text"]}
         if "text" in state
@@ -180,7 +202,7 @@ def gemini(state: State):
         )
         if response.status_code == 429:
             raise HTTPException(
-                429, "Gemini quota or rate limit reached. Try local extraction."
+                429, "Gemini quota or rate limit reached. Try reading without Gemini."
             )
         if response.status_code in (401, 403):
             raise HTTPException(503, "Check the Gemini key and project access.")
@@ -192,7 +214,7 @@ def gemini(state: State):
         }
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         raise HTTPException(
-            502, "Gemini could not read this refund. Try local extraction."
+            502, "Gemini could not read this refund. Try reading without Gemini."
         ) from None
 
 

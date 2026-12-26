@@ -23,7 +23,7 @@ def render_pdf(case):
     def frame(c, doc):
         c.setFillColor(HexColor(green))
         c.setFont("Helvetica-Bold", 14)
-        c.drawString(48, height - 49, "RefundRadar")
+        c.drawString(48, height - 49, "Backsy")
         c.setFont("Helvetica", 10)
         c.drawRightString(
             width - 48,
