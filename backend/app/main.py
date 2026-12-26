@@ -1,3 +1,7 @@
+from app.agent import router as agent_router
+from app.insights import router as insights_router
+from app.recovery import router as recovery_router
+from app import gmail, lifecycle
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, HTTPException
 from uuid import UUID
@@ -7,9 +11,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.auth import current_user, keys
 from app.db import engine
 from app.ledger import router
+from app.reconcile import router as reconciliation_router
 from app.extract import router as extraction_router
 
-app = FastAPI(title="RefundRadar API", version="0.2.0")
+app = FastAPI(title="RefundRadar API", version="0.3.0", lifespan=gmail.lifespan)
 
 
 app.add_middleware(
@@ -29,6 +34,7 @@ def health():
 def ready():
     try:
         with engine.connect() as connection:
+            connection.execute(text("SELECT embedding FROM merchant_vectors LIMIT 0"))
             connection.execute(text("SELECT r.received_paise, r.account_id, t.id, a.id, p.user_id FROM refunds r, transactions t, accounts a, profiles p LIMIT 0"))
     except SQLAlchemyError:
         raise HTTPException(503, "Database or refund schema unavailable") from None
@@ -42,3 +48,9 @@ def me(user_id: UUID = Depends(current_user)):
 
 app.include_router(router)
 app.include_router(extraction_router)
+app.include_router(reconciliation_router)
+app.include_router(gmail.router)
+app.include_router(lifecycle.router)
+app.include_router(recovery_router)
+app.include_router(insights_router)
+app.include_router(agent_router)

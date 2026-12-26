@@ -1,0 +1,155 @@
+import base64
+import time
+from contextlib import nullcontext
+from unittest import TestCase
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+import httpx2 as httpx
+from fastapi.testclient import TestClient
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from sqlalchemy import text
+from app import gmail, mail_reader
+from app.auth import current_user
+from app.main import app
+
+
+def message(body, age=0):
+    return dict(
+        internalDate=str(int(time.time() - age) * 1000),
+        payload=dict(
+            mimeType="text/html",
+            headers=[{"name": "From", "value": "Account <sender@example.org>"}],
+            body={"data": base64.urlsafe_b64encode(body.encode()).decode()},
+        ),
+    )
+
+
+notice = "<b>Amazon</b> refund of INR 2,499 for order #402-881 initiated on 25 December 2026. Will be credited to your bank within 5-7 business days. Ref: BANK0004"
+credit = "INR 1,000.50 credited to your bank account for Amazon refund. UTR: TEST12345. Balance INR 5,000."
+
+
+class GmailTest(TestCase):
+    def test_classify(self):
+        draft = mail_reader.classify(message(notice))
+        self.assertEqual(
+            (draft["kind"], draft["due"], draft["amount"]),
+            ("refund", "2027-01-05", "2499"),
+        )
+        bank = mail_reader.classify(message(credit))
+        self.assertEqual(
+            (bank["kind"], bank["amount"], bank["reference"]),
+            ("credit", "1000.50", "TEST12345"),
+        )
+        self.assertIsNone(mail_reader.classify(message("OTP: 000123 " + notice)))
+        self.assertIsNone(mail_reader.classify(message("INR 5,000 salary credited")))
+
+    def test_full_flow(self):
+        owner = uuid4()
+        urls = []
+
+        def google(req):
+            urls.append(req.url.path)
+            path = req.url.path
+
+            def ok(**kwargs):
+                return httpx.Response(200, json=kwargs)
+
+            if path == "/token":
+                form = parse_qs(req.content.decode())
+                if form["grant_type"] == ["authorization_code"]:
+                    self.assertIn("code_verifier", form)
+                return ok(
+                    refresh_token="test-refresh",
+                    access_token="test-access",
+                    token_type="Bearer",
+                    expires_in=3600,
+                    scope=gmail.SCOPE,
+                )
+            self.assertEqual(req.headers["authorization"], "Bearer test-access")
+            if path.endswith("/profile"):
+                return ok(emailAddress="demo@example.org")
+            if path.endswith("/messages"):
+                self.assertIn("after:", req.url.params["q"])
+                if "pageToken" not in req.url.params:
+                    return ok(messages=[dict(id="a")], nextPageToken="more")
+                return ok(messages=[dict(id=x) for x in "bcd"])
+            return ok(
+                **message(
+                    credit if path.endswith("/b") else notice,
+                    31 * 86400 if path.endswith("/d") else 0,
+                )
+            )
+
+        original = gmail.OAuth2Client
+
+        def oauth(*args, **kwargs):
+            return original(*args, **kwargs, transport=httpx.MockTransport(google))
+
+        with (
+            gmail.engine.connect() as db,
+            patch.object(gmail, "engine") as engine,
+            patch.object(gmail, "OAuth2Client", oauth),
+            patch.object(
+                gmail.settings,
+                "gmail_encryption_key",
+                SecretStr(Fernet.generate_key().decode()),
+            ),
+            patch.object(
+                gmail.settings, "gmail_client_secret", SecretStr("test-secret")
+            ),
+            patch.object(gmail.settings, "gmail_client_id", "test"),
+        ):
+            db.begin()
+            engine.begin.side_effect = engine.connect.side_effect = lambda: nullcontext(
+                db
+            )
+            c = TestClient(app, base_url="http://127.0.0.1:8000")
+            self.addCleanup(c.close)
+            path = "/api/v1/gmail/"
+            self.assertEqual(c.get(path + "status").status_code, 401)
+            app.dependency_overrides[current_user] = lambda: owner
+            self.addCleanup(app.dependency_overrides.pop, current_user)
+            link = c.post(path + "connect").json()["url"]
+            resp = c.get(link, follow_redirects=False)
+            query = parse_qs(urlsplit(resp.headers["location"]).query)
+            self.assertEqual(query["scope"], [gmail.SCOPE])
+            self.assertEqual(query["code_challenge_method"], ["S256"])
+            self.assertEqual(c.get(link, follow_redirects=False).status_code, 400)
+            params = {"state": query["state"][0], "code": "dummy"}
+            self.assertIn(
+                "expired", TestClient(app).get(path + "callback", params=params).text
+            )
+            page = c.get(path + "callback", params=params).text
+            pin = page.split("<h2>")[-1].split("<")[0]
+            self.assertTrue(pin.isdigit())
+            self.assertFalse(c.get(path + "status").json()["connected"])
+            self.assertEqual(c.post(path + "pair", json={"code": pin}).status_code, 200)
+            self.assertEqual(c.post(path + "pair", json={"code": pin}).status_code, 400)
+            self.assertIn("expired", c.get(path + "callback", params=params).text)
+            self.assertFalse(c.get(path + "status").json()["monitoring"])
+            self.assertEqual(c.post(path + "scan").status_code, 200)
+            status = c.get(path + "status").json()
+            self.assertEqual((status["count"], len(status["items"])), (3, 2))
+            self.assertNotIn("test-refresh", str(status))
+            encrypted = db.execute(
+                text("SELECT secret,report FROM gmail_links WHERE user_id=:u"),
+                {"u": owner},
+            ).one()
+            self.assertNotIn(b"test-refresh", encrypted.secret)
+            self.assertNotIn(b"Amazon", encrypted.report)
+            self.assertEqual(
+                c.post(path + "monitor", json={"enabled": True}).status_code, 200
+            )
+            gmail.poll()
+            self.assertEqual(sum(x.endswith("/messages/a") for x in urls), 1)
+            self.assertTrue(c.get(path + "status").json()["monitoring"])
+            c.post(path + "dismiss", json={"id": status["items"][0]["id"]})
+            self.assertEqual(len(c.get(path + "status").json()["items"]), 1)
+            app.dependency_overrides[current_user] = lambda: uuid4()
+            self.assertFalse(c.get(path + "status").json()["connected"])
+            app.dependency_overrides[current_user] = lambda: owner
+            self.assertEqual(c.post(path + "disconnect").status_code, 200)
+            self.assertFalse(c.get(path + "status").json()["connected"])
+            db.rollback()

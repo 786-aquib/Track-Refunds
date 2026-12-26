@@ -1,3 +1,4 @@
+import { useTypography } from "./Typography";
 import React, { useState, useEffect } from "react";
 import {
   View,
@@ -22,7 +23,6 @@ export const modes = [
 type Mode = (typeof modes)[number];
 const green = "#08785a",
   ink = "#162f29";
-const fontFamily = "Inter_500Medium";
 
 function PasswordField({
   label,
@@ -35,6 +35,7 @@ function PasswordField({
   change: (s: string) => void;
   login: boolean;
 }) {
+  const fontFamily = useTypography().fonts[500];
   const [visible, toggle] = useState(false);
   const Icon = visible ? EyeOff : Eye;
   return (
@@ -84,6 +85,8 @@ export function Access({
   onTitle?: (title: Mode) => void;
 }) {
   const [mode, setMode] = useState(initial);
+  const { fonts } = useTypography();
+  const fontFamily = fonts[500];
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [confirm, setConfirm] = useState("");
@@ -272,7 +275,7 @@ export function Access({
         {busy ? (
           <ActivityIndicator color="white" />
         ) : (
-          <Text style={{ color: "white", fontFamily: "Inter_600SemiBold" }}>
+          <Text style={{ color: "white", fontFamily: fonts[600] }}>
             {forgot ? "Send reset link" : changing ? "Update password" : mode}
           </Text>
         )}
@@ -286,6 +289,7 @@ export function Access({
 }
 
 export function RecoveryScreen() {
+  const { fonts } = useTypography();
   return (
     <ScrollView
       contentContainerStyle={{
@@ -309,7 +313,7 @@ export function RecoveryScreen() {
           source={require("./assets/icon.png")}
           style={{ width: 50, height: 50, borderRadius: 14 }}
         />
-        <Text style={{ color: ink, fontFamily: "Inter_700Bold", fontSize: 23 }}>
+        <Text style={{ color: ink, fontFamily: fonts[700], fontSize: 23 }}>
           Reset your RefundRadar password
         </Text>
         <Access initial="Reset password" />

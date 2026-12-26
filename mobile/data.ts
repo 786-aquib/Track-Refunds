@@ -27,20 +27,54 @@ const api = process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
 export async function request(path: string, body?: object) {
   const { data } = await auth.getSession();
   if (!data.session) throw Error("Please sign in again.");
+  const recovery =
+    path.startsWith("/recovery/") || path.startsWith("/insights");
+  const gmail = path.startsWith("/gmail/");
+  const statement = path.startsWith("/statements/");
+  if (
+    (gmail || statement || recovery) &&
+    !/^https:\/\//.test(api) &&
+    !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(api)
+  )
+    throw Error("Use HTTPS or localhost for financial data.");
   const res = await fetch(api + path, {
-    method: path === "/extract" ? "POST" : body ? "PUT" : "GET",
+    method:
+      ((statement || gmail || recovery) && body) ||
+      path === "/extract" ||
+      path === "/deadline"
+        ? "POST"
+        : body
+          ? "PUT"
+          : "GET",
     headers: {
       Authorization: "Bearer " + data.session.access_token,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
   });
-  if (path === "/extract" && !res.ok) {
+  if (
+    (recovery ||
+      gmail ||
+      statement ||
+      path === "/extract" ||
+      path === "/deadline") &&
+    !res.ok
+  ) {
     const problem = await res.json().catch(() => null);
     throw Error(
       typeof problem?.detail === "string"
         ? problem.detail
-        : "Check your message or screenshot and try again.",
+        : path.startsWith("/insights")
+          ? "Unable to read refund insights. Please try again."
+          : recovery
+            ? "Could not prepare this follow-up. Check the refund and try again."
+            : gmail
+              ? "Could not sync Gmail. Please try again."
+              : statement
+                ? "Could not preview the statement. Check your file and connection."
+                : path === "/deadline"
+                  ? "Check the timeline and use YYYY-MM-DD dates."
+                  : "Check your message or screenshot and try again.",
     );
   }
   if (res.status === 409) {
@@ -63,6 +97,9 @@ export async function loadRefunds() {
   }
 }
 export type Refund = {
+  initiated_on?: string | null;
+  milestones?: Record<string, string>;
+  manual_log?: { day: string; delta: number }[];
   credits?: import("./statement").Credit[];
   id: string;
   merchant: string;
@@ -215,14 +252,29 @@ export async function pickScreenshot() {
   const a = result.assets[0];
   if ((a.size || 0) > 4000000) throw Error("Choose a PNG or JPEG up to 4 MB.");
   if (!a.file) return { name: a.name, image: await new File(a.uri).base64() };
-  const file = a.file;
-  const image = await new Promise<string>((resolve, reject) => {
+  return { name: a.name, image: await readBase64(a.file) };
+}
+async function readBase64(file: globalThis.File) {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
     reader.onerror = () => reject(Error("Could not read this file."));
     reader.readAsDataURL(file);
   });
-  return { name: a.name, image };
+}
+export async function pickStatementPDF() {
+  const result = await Picker.getDocumentAsync({
+    type: "application/pdf",
+    base64: false,
+    copyToCacheDirectory: true,
+  });
+  if (result.canceled) return null;
+  const asset = result.assets[0];
+  if ((asset.size || 0) > 5000000) throw Error("Choose a PDF up to 5 MB.");
+  const pdf = asset.file
+    ? await readBase64(asset.file)
+    : await new File(asset.uri).base64();
+  return { name: asset.name, pdf };
 }
 
 export type Draft = {
@@ -232,5 +284,7 @@ export type Draft = {
   due: string | null;
   status: string;
   timeline: string | null;
+  initiated_on: string | null;
+  estimated_due: string | null;
   category: string | null;
 };

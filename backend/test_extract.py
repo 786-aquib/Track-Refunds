@@ -35,10 +35,21 @@ class ExtractionTest(unittest.TestCase):
                 reference="402-881",
                 timeline="5-7 business days",
                 due=None,
+                initiated_on=None,
+                estimated_due=response.json()["estimated_due"],
                 category="Shopping",
                 status="initiated",
             ),
         )
+        self.assertTrue(response.json()["estimated_due"])
+        dated = self.send(
+            text=message.replace("initiated", "initiated on 25 December 2026")
+        ).json()
+        self.assertEqual(dated["initiated_on"], "2026-12-25")
+        self.assertEqual(dated["estimated_due"], "2027-01-05")
+        explicit = self.send(text=message + " by 30 December 2026").json()
+        self.assertEqual(explicit["due"], "2026-12-30")
+        self.assertIsNone(explicit["estimated_due"])
         self.assertIsNone(self.send(text=message + " cost Rs. 4500").json()["amount"])
         self.assertEqual(self.send(text="Hello").status_code, 400)
         self.assertEqual(self.send(image="not an image").status_code, 400)
@@ -78,3 +89,18 @@ class ExtractionTest(unittest.TestCase):
             self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "fake")
             post.return_value.status_code = 429
             self.assertEqual(self.send(text=message, gemini=True).status_code, 429)
+
+    def test_deadline(self):
+        def due(timeline, **options):
+            return self.client.post(
+                "/api/v1/deadline",
+                json={"start": "2026-01-23", "timeline": timeline, **options},
+            )
+
+        self.assertEqual(due("1 business day").json()["due"], "2026-01-27")
+        self.assertEqual(due("1 day").json()["due"], "2026-01-24")
+        self.assertEqual(
+            due("1 working day", closures=["2026-01-27"]).json()["due"], "2026-01-28"
+        )
+        self.assertEqual(due("7-5 days").status_code, 400)
+        self.assertEqual(due("5 working days", state="ZZ").status_code, 400)

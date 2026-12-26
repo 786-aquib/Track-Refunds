@@ -5,8 +5,9 @@ copy .env.example to .env and set POSTGRES_PASSWORD to a random value.
 Keep the same password when restarting an existing database volume.
 
 ```sh
-docker compose up -d --wait
+docker compose up -d --build --wait
 uv sync --project backend --locked
+backend/.venv/bin/python backend/app/embeddings.py
 backend/.venv/bin/alembic -c backend/alembic.ini upgrade head
 backend/.venv/bin/uvicorn app.main:app --app-dir backend --port 8000
 ```
@@ -69,7 +70,7 @@ email link and implicit flow.
 
 ### Match statement credits
 
-Choose **Import CSV → Bank statement**. In demo mode, try the sample statement. For your own CSV use up to 5,000 rows and 1 MB, with dates in DD/MM/YYYY or YYYY-MM-DD and amounts in rupees.
+Choose **Import → Bank statement**. In demo mode, try the sample statement. For your own CSV use up to 5,000 rows and 1 MB, with dates in DD/MM/YYYY or YYYY-MM-DD and amounts in rupees.
 
 ```csv
 Date,Description,Reference,Credit
@@ -78,10 +79,79 @@ Date,Description,Reference,Credit
 
 Use a unique bank reference per credit. A blank credit means no deposit. Alternatively use Amount and Type (CR or DR) instead of Credit. The app checks for a merchant or order reference in the description or an exact reference match, and excludes amounts over the outstanding balance. Review each suggestion before confirming. Skip payments already counted manually. Undo from the statement or unlink from refund details.
 
-Parsing happens locally. Confirming sends the bank reference, date and amount with the target refund and prior received total. The app does not upload the file or narration. Run Alembic through revision 004 before using this feature.
+CSV parsing happens on the device. The optional Find similar merchants button sends the selected credit including its narration to the authenticated backend. Confirming sends the bank reference, date and amount with the target refund and prior received total. The CSV file itself stays on the device. Run Alembic through head before using this feature.
 
 ### Extract refund details
 
 Sign in and choose Add refund → Read screenshot or message. Paste a single INR refund notice or choose a JPEG/PNG from Files (4 MB, 16 MP maximum). Review and edit before saving. Status, category and relative timelines are preview hints only. Received funds require separate confirmation.
 
 Run uv sync in backend after updating dependencies. Local mode uses the backend with Apple Vision on macOS for screenshots and pattern matching for text. On other platforms local mode supports text only. Gemini mode sends the selected content to Google. Use synthetic examples only on the free tier. The default model is gemini-3.1-flash-lite (override with GEMINI_MODEL). Set GOOGLE_API_KEY in the root .env and restart the API. Never include it in Expo. LangGraph tracing is disabled for extraction.
+
+### Deadlines and notifications
+
+Run uv sync inside backend and npm ci inside mobile. Use Add refund → Calculate deadline, or review the estimate after extraction. Explicit expected dates take priority. If the initiation date is missing the calculator assumes today in India. It uses the upper end of a range, counts from the following day and treats unqualified days as calendar days. Business days skip Saturdays, Sundays and Indian public holidays from the holidays package. These are estimates, not an official bank calendar. Add a state code and any additional closure dates when recalculating. Only the confirmed due date is stored with the refund.
+
+The bell shows due and overdue balances, upcoming deadlines and payment activity across all periods. On a signed-in phone, enable reminders to show merchant and outstanding amount in device notifications. Local alerts target 10 am IST one day before, on the deadline, and two and seven days after. Up to 60 future alerts are queued. The app reconciles on changes and foregrounding. Changes from other devices require reopening the app with connectivity. The web build offers the centre without OS notifications.
+
+Run node --experimental-strip-types --test mobile/plan.test.mjs for scheduler tests and backend/.venv/bin/python -m unittest discover -s backend for API tests.
+
+### PDF reconciliation and pgvector
+
+Run the setup commands above. The PostgreSQL 16 image builds pgvector from pinned source. Migration 005 requires permission to create the vector extension. The model installer downloads a checksum-verified quantized all-MiniLM-L6-v2 model and tokenizer into ignored .local/minilm. Inference runs on the backend CPU. Missing weights leave reference, merchant and alias matching available.
+
+Sign in → Import → Bank statement → Try sample PDF for a read-only run, or Choose PDF → Preview credits. Use a text-based INR statement up to 5 MB, 40 pages and 500 unique credits. Supported tables need date, narration, unique bank reference and deposit/credit columns or amount with CR/DR. The parser tries grid lines and then aligned headers. Scans, wrapped rows and unfamiliar layouts can be missed or misread. Review amounts and reference numbers. An unmatched refund is not evidence of a missing payment.
+
+The mobile picker may create a local cache copy. The PDF and optional password go to the authenticated API over localhost or HTTPS. A subprocess parses them in memory before LangGraph starts. No statement is sent to Gemini. The workflow filters by account owner and remaining balance, retrieves pgvector cosine neighbours and ranks candidates by reference, merchant, alias or similar text. Scores are heuristic ranks, not probabilities. Only merchant embeddings are cached, keyed by owner and refund. Confirming a credit uses the existing idempotent ledger endpoint. Repeated imports and manual payments still need review.
+
+Optional Langfuse tracing uses LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in the root .env. Use your project's regional endpoint and restart the API. With no credentials, only local aggregate logs are written. The reconciliation span reports credit count, suggested count, vector availability and matching duration. No document, password, account ID, narration or merchant is included. Full graph tracing stays disabled.
+
+### Qdrant merchant catalogue
+
+Docker Compose runs Qdrant on the loopback interface with a persistent volume. Set QDRANT_URL=http://127.0.0.1:6333 in the root .env, install the embedding model, then run from the repository root:
+
+```sh
+docker compose up -d qdrant
+PYTHONPATH=backend backend/.venv/bin/python -m app.catalogue
+```
+
+This seeds a versioned collection of public merchant aliases using deterministic point IDs. Restart the API after editing .env. Local Qdrant receives query vectors only. The optional cloud configuration uses an HTTPS QDRANT_URL and QDRANT_API_KEY. Run the same seed command with write access and use a read-only collection key for the runtime. Remote mode retrieves the small public catalogue and scores it locally, keeping statement-derived vectors off the cloud. pgvector remains the per-user index. Matching continues without catalogue suggestions when Qdrant is offline.
+
+For a US Langfuse project set LANGFUSE_BASE_URL=https://us.cloud.langfuse.com and use a project Application key. Keep all service keys in the ignored server .env. Only reconciliation metrics are instrumented.
+
+### Local Gmail discovery
+
+Run the migrations through 006_gmail. Configure a Google web OAuth client with Gmail API enabled, a testing audience and the gmail.readonly scope. Register `http://127.0.0.1:8000/api/v1/gmail/callback`. Set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and a stable Fernet GMAIL_ENCRYPTION_KEY in the private backend environment. Run uvicorn with --no-access-log. Loopback works in the iOS simulator on the API host.
+
+Open Import → Gmail discovery → Connect Gmail. Approve access with a registered tester account. Enter the browser's one-time code in the initiating app within ten minutes. Choose Scan last 30 days. Review dates, amounts and references against your bank before confirming any credit. Local parsing can miss unfamiliar formats. Repeat the scan if more matches remain. Optional 15-minute monitoring requires a running server.
+
+Google grants mailbox-wide read access. The app searches for matching messages and processes bodies in memory without Gemini. Credentials and review details are encrypted in PostgreSQL. Disconnect removes the local connection and review cache, preserving saved ledger entries. Manage Google-side access separately at https://myaccount.google.com/connections.
+
+### Grouped reconciliation and transaction timeline
+
+Apply Alembic through 007_timeline before starting the API. Import → Gmail discovery ranks unlinked bank credits against unsaved notices and saved refunds. The shared graph uses local merchant vectors for saved records and explicit merchant, alias and reference rules for new notices. Credits before a known start date and conflicting order IDs are excluded. Scores are ranking heuristics. Review ambiguous, amount-only and previously manually credited cases individually. Confirming selected credits writes the group in one transaction. Confirmed bank references cannot be reused. Different bank references for the same underlying payment still require human review.
+
+Try a sample split refund uses synthetic data only. For saved records, open Refunds → Refund details for confirmed credits, manual adjustments and deadlines. Find order history in Gmail searches up to 25 matching messages over 30 days for that reference on request. Matching merchant and order ID plus explicit payment, order or return language are required. Dates reflect the email date. Confirmed milestones persist with the ledger after disconnecting Gmail. Missing historical dates remain unknown.
+
+### Recovery assistant
+
+Sign in and open an overdue refund with an outstanding balance → Draft refund complaint. For a fictional partial refund, open the notification bell → Try a sample recovery. Deadlines use India time. The local message asks for the balance and payment trace, adding an escalation request after seven days. This is an app preference, not a legal deadline. No email is sent automatically. Draft edits last until the screen closes.
+
+The optional Gemini suggestion receives only a generic partial/unconfirmed and recent/week-plus scenario. Inspect the suggested request before replacing your text. Sharing checks the saved ledger again. The separate PDF contains the merchant, order reference, totals, recorded timeline and masked credit references. It excludes message bodies and draft edits. Use Save to Files on iOS or download on web. The PDF summarizes user records and does not prove nonpayment.
+
+### Insights and Ask RefundRadar
+
+Sign in, open Insights and switch between personal records and fictional sample data. Tap any month to compare additions by tracking date and net dated credits, including manual adjustments. Totals include undated confirmations. Monthly receipts exclude them. All dates use India time. Merchant names are grouped by case and whitespace. An on-time score requires three measured outcomes. Settled cases use the last dated confirmation against the deadline, including manual entries. Open overdue cases count as late. Other cases with unknown outcomes are excluded.
+
+The arrival window uses the middle 50% of historical days to full confirmation, rounded outward, on at least five dated completions with that merchant. Delay risk is based on the share of durations exceeding the current promised interval (moderate from 20%, high from 50%). These are personal historical estimates. Confirmation dates can differ from bank posting dates.
+
+Ask RefundRadar supports balances, delayed refunds, monthly receipts, merchant comparisons, historical completion times, estimates and lists by expected amount. The read-only LangGraph workflow uses local rules by default. With Gemini enabled, the question text goes to Gemini for intent classification only. The server computes answers from a fixed owner-scoped query. No model-generated SQL, chat storage or ledger changes. Follow-ups can carry merchant, month and intent. Chat resets on close. Sample mode reads fictional data only.
+
+### Phase 5 · Ask RefundRadar agent
+
+Insights → Try sample data → Ask RefundRadar → Gemini agent. The default local mode still works without an API key. In agent mode POST /api/v1/insights/agent reads one authenticated snapshot or the fictional sample. Gemini receives the question, up to five previous agent questions and availability labels for tool results. Avoid entering sensitive information. Clearing chat, closing the chat or switching modes clears agent question memory. No server chat database is used. When a question refers to “that one”, the first previous result can be selected locally from the same owner's snapshot.
+
+LangGraph allows at most three tool rounds and six read-only calls. get_refunds, compare_merchants, analyze_refund_trends, predict_refund_arrival, prioritize_overdue_refunds and generate_recovery_plan operate on the snapshot. Months include the current calendar month unless previous month is selected. Comparisons use tracking dates and current balances. Trends use posting dates and manual adjustment dates. Forecasts use the merchant’s historical completions. Recovery plans are suggestions only.
+
+Gemini orders evidence and can write connecting prose. Python expands each evidence label and calculates all figures. Unsupported wording falls back to local evidence. Tool errors or timeouts can produce partial results or a local fallback. Confirm the displayed filter scope before acting. Langfuse receives aggregate timings, tool names, round count, mode, demo flag and failure status only. Python tracing of graph inputs is disabled.
+
+From backend, run .venv/bin/python -m unittest test_agent for offline regression checks. Run .venv/bin/python evaluate_agent.py --live for five synthetic tool-selection and evidence checks using Gemini quota. Use --limit 2 for a smaller run. No database data is read during live evaluation.

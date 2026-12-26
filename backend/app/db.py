@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     supabase_url: str | None = None
     google_api_key: SecretStr | None = None
+    gmail_client_id: str | None = None
+    gmail_client_secret: SecretStr | None = None
+    gmail_encryption_key: SecretStr | None = None
+    gmail_origin: str = "http://127.0.0.1:8000"
+    qdrant_url: str | None = None
+    qdrant_api_key: SecretStr | None = None
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"
     gemini_model: str = "gemini-3.1-flash-lite"
 
     def connection_url(self) -> URL:

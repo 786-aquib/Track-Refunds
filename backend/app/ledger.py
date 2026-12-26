@@ -40,6 +40,7 @@ class Transaction(Input):
 
 
 class Refund(Input):
+    initiated_on: date | None = None
     merchant: Label
     expected_paise: Paise
     expected_by: date | None = None
@@ -108,21 +109,22 @@ def add_refund(record_id: UUID, refund: Refund, owner: Owner):
     return create_once(owner, record_id, refund)
 
 
-def list_records(model, owner: UUID, limit: int, offset: int):
+def list_records(model, owner: UUID, limit: int, offset: int, record_id: UUID | None = None):
     collection = TABLES[model]
     fields = ", ".join(model.model_fields)
     if model is Refund:
-        fields += """, received_paise, created_at, COALESCE((
+        fields += """, received_paise, created_at, milestones, manual_log, COALESCE((
             SELECT json_agg(json_build_object('bank_reference', c.bank_reference,
-                'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
+                'source', c.source, 'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
             FROM statement_credits c WHERE c.user_id=:owner AND c.refund_id=refunds.id
         ), '[]'::json) AS credits"""
     ordering = {"transactions": "posted_on DESC, id", "refunds": "created_at DESC, id"}
     with engine.connect() as db:
         return db.execute(text(f"""
             SELECT id, {fields} FROM {collection} WHERE user_id=:owner
+            {"AND id=:rid" if record_id else ""}
             ORDER BY {ordering.get(collection, 'id')} LIMIT :limit OFFSET :offset
-        """), {"owner": owner, "limit": limit, "offset": offset}).mappings().all()
+        """), {"owner": owner, "limit": limit, "offset": offset, "rid": record_id}).mappings().all()
 
 
 @router.get("/accounts")
@@ -162,12 +164,15 @@ def confirm_amount(record_id: UUID, confirmation: Confirmation, owner: Owner):
         if confirmation.received_paise > expected:
             raise HTTPException(422, "Amount exceeds expected refund")
         db.execute(text("""
-            UPDATE refunds SET received_paise=:amount WHERE id=:id AND user_id=:owner
+            UPDATE refunds SET manual_log=CASE WHEN received_paise=:amount THEN manual_log ELSE
+                manual_log || jsonb_build_array(jsonb_build_object('day', (now() AT TIME ZONE 'Asia/Kolkata')::date,
+                     'delta', :amount-received_paise)) END, received_paise=:amount WHERE id=:id AND user_id=:owner
         """), {"amount": confirmation.received_paise, "id": record_id, "owner": owner})
     return confirmation
 
 
 class StatementCredit(Input):
+    source: Literal["Gmail", "Statement"] = "Statement"
     bank_reference: Label
     posted_on: date
     amount_paise: Paise
@@ -178,41 +183,45 @@ class StatementCredit(Input):
 @router.put("/refunds/{record_id}/credit")
 def set_credit(record_id: UUID, credit: StatementCredit, owner: Owner):
     """Link or unlink a single credit atomically. Repeated requests are safe."""
-    params = {"owner": owner, "id": record_id, "ref": credit.bank_reference.upper(),
-              "amount": credit.amount_paise, "posted": credit.posted_on}
     with engine.begin() as db:
-        refund = db.execute(text("""
-            SELECT expected_paise, received_paise FROM refunds
-            WHERE user_id=:owner AND id=:id FOR UPDATE
-        """), params).first()
-        if refund is None:
-            raise HTTPException(404, "Refund not found")
-        existing = db.execute(text("""
-            SELECT refund_id, amount_paise, posted_on FROM statement_credits
-            WHERE user_id=:owner AND bank_reference=:ref
-        """), params).first()
-        if existing and tuple(existing) != (record_id, credit.amount_paise, credit.posted_on):
-            raise HTTPException(409, "That bank reference is already linked to a different entry.")
-        if bool(existing) != credit.linked:
-            if refund.received_paise != credit.prior_received:
-                raise HTTPException(409, "This balance changed. Refresh before reviewing again.")
-            updated = refund.received_paise + (credit.amount_paise if credit.linked else -credit.amount_paise)
-            if not 0 <= updated <= refund.expected_paise:
-                raise HTTPException(409, "This credit exceeds the outstanding balance.")
-            if credit.linked:
-                result = db.execute(text("""
-                    INSERT INTO statement_credits (user_id, refund_id, bank_reference, posted_on, amount_paise)
-                    VALUES (:owner, :id, :ref, :posted, :amount)
-                    ON CONFLICT DO NOTHING RETURNING bank_reference
-                """), params)
-                if result.scalar() is None:
-                    raise HTTPException(409, "This credit was already used.")
-            else:
-                db.execute(text("""
-                    DELETE FROM statement_credits
-                    WHERE user_id=:owner AND refund_id=:id AND bank_reference=:ref
-                """), params)
+        return apply_credit(db,record_id,credit,owner)
+
+
+def apply_credit(db,record_id,credit,owner):
+    params = {"owner": owner, "id": record_id, "ref": credit.bank_reference.upper(),"source":credit.source,
+              "amount": credit.amount_paise, "posted": credit.posted_on}
+    refund = db.execute(text("""
+        SELECT expected_paise, received_paise FROM refunds
+        WHERE user_id=:owner AND id=:id FOR UPDATE
+    """), params).first()
+    if refund is None:
+        raise HTTPException(404, "Refund not found")
+    existing = db.execute(text("""
+        SELECT refund_id, amount_paise, posted_on FROM statement_credits
+        WHERE user_id=:owner AND bank_reference=:ref
+    """), params).first()
+    if existing and tuple(existing) != (record_id, credit.amount_paise, credit.posted_on):
+        raise HTTPException(409, "That bank reference is already linked to a different entry.")
+    if bool(existing) != credit.linked:
+        if refund.received_paise != credit.prior_received:
+            raise HTTPException(409, "This balance changed. Refresh before reviewing again.")
+        updated = refund.received_paise + (credit.amount_paise if credit.linked else -credit.amount_paise)
+        if not 0 <= updated <= refund.expected_paise:
+            raise HTTPException(409, "This credit exceeds the outstanding balance.")
+        if credit.linked:
+            result = db.execute(text("""
+                INSERT INTO statement_credits (user_id, refund_id, bank_reference, posted_on, amount_paise, source)
+                VALUES (:owner, :id, :ref, :posted, :amount, :source)
+                ON CONFLICT DO NOTHING RETURNING bank_reference
+            """), params)
+            if result.scalar() is None:
+                raise HTTPException(409, "This credit was already used.")
+        else:
             db.execute(text("""
-                UPDATE refunds SET received_paise=:updated WHERE user_id=:owner AND id=:id
-            """), {**params, "updated": updated})
+                DELETE FROM statement_credits
+                WHERE user_id=:owner AND refund_id=:id AND bank_reference=:ref
+            """), params)
+        db.execute(text("""
+            UPDATE refunds SET received_paise=:updated WHERE user_id=:owner AND id=:id
+        """), {**params, "updated": updated})
     return {"linked": credit.linked}

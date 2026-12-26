@@ -2,11 +2,15 @@ import Papa from "papaparse";
 import type { Refund } from "./data";
 
 export type Credit = {
+  source?: string | null;
   bank_reference: string;
   posted_on: string;
   amount_paise: number;
 };
-export type Entry = Credit & { description: string };
+export type Entry = Credit & {
+  description: string;
+  matches?: { id: string; reason: string; score: number }[];
+};
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 function postedDate(value: string) {
@@ -147,6 +151,21 @@ export function parseStatement(raw: string) {
 }
 
 export function suggestions(entry: Entry, refunds: Refund[]) {
+  if (entry.matches)
+    return entry.matches.flatMap((match) => {
+      const refund = refunds.find((r) => r.id === match.id);
+      if (!refund) return [];
+      const balance = refund.expected_paise - refund.received_paise;
+      if (entry.amount_paise > balance) return [];
+      const reason =
+        match.reason +
+        " · " +
+        (balance === entry.amount_paise ? "full balance" : "partial amount") +
+        " · score " +
+        match.score +
+        "/100";
+      return [{ refund, reason, score: match.score }];
+    });
   const narration = clean(entry.description);
   return refunds
     .flatMap((refund) => {
