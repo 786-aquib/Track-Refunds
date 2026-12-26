@@ -20,4 +20,6 @@ Backsy tracks INR refunds. It does not move money, issue refunds or contact merc
 
 Proposed Android package `com.aquibmahmood.backsy`. Check availability before registering. Review name rights before launch. Use the supplied demo screenshots and refresh them against the signed release build.
 
-Complete developer verification, a public privacy policy, in-app and web account deletion, support email, reviewer access, Data safety, financial features declaration, content rating and required testing. Validate password reset on devices, hide unavailable integrations and test the signed Android App Bundle before requesting production access.
+Privacy https://backsy-refunds.vercel.app/privacy · Deletion requests https://backsy-refunds.vercel.app/delete-account · Support aquibmahmood106@gmail.com
+
+Complete developer verification, test the full account removal process, reviewer access, Data safety, financial features declaration, content rating and required testing. Validate password reset on devices, hide unavailable integrations and test the signed Android App Bundle before requesting production access.

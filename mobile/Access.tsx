@@ -1,3 +1,4 @@
+import { PolicyLinks } from "./Privacy";
 import { Progress, Notice } from "./Status";
 import { useTypography } from "./Typography";
 import React, { useState, useEffect } from "react";
@@ -292,6 +293,13 @@ export function Access({
           </Text>
         )}
       </Pressable>
+      {mode === "Create account" && (
+        <Text style={{ fontFamily, color: ink }}>
+          By creating an account you agree to the terms of service. Connecting
+          Gmail is optional.
+        </Text>
+      )}
+      {!changing && !forgot && <PolicyLinks />}
       {!changing &&
         (login
           ? link("Create account", "Create account")

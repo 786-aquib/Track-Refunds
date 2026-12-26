@@ -1,4 +1,5 @@
-import { remember, cached } from "./cache";
+import { PolicyLinks, removal, connections, contact } from "./Privacy";
+import { remember, cached, configurePreview, previewEnabled } from "./cache";
 import type { Snapshot } from "./snapshot";
 import { Status, Progress, Notice, ScreenBoundary } from "./Status";
 import { useFonts } from "expo-font";
@@ -273,6 +274,7 @@ function Dashboard() {
   const [fields, edit] = useState<Record<string, string>>({}),
     [period, periodSet] = useState("All time");
   const [owner, setOwner] = useState("");
+  const [enablePreview, displayPreference] = useState<boolean | null>(null);
   const [restoreAttempt, retryRestore] = useState(0);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [saved, showSaved] = useState<Snapshot | null>(null);
@@ -1218,6 +1220,18 @@ function Dashboard() {
                   on={() => open("Change password")}
                 />
               )}
+              {user && (
+                <Button
+                  label="Privacy & data"
+                  soft
+                  on={() => {
+                    open("Privacy & data");
+                    void previewEnabled()
+                      .then(displayPreference)
+                      .catch(() => displayPreference(null));
+                  }}
+                />
+              )}
               {sessionButton}
             </View>
           )}
@@ -1691,6 +1705,105 @@ function Dashboard() {
                     })
                   }
                 />
+              </>
+            )}
+            {modal === "Privacy & data" && (
+              <>
+                <T w={700} size={19}>
+                  Your data, your choice
+                </T>
+                <T c={gray}>
+                  Gmail is optional. Clear suggestions, pause automatic scans or
+                  disconnect without removing saved refunds.
+                </T>
+                <Button
+                  label="Manage Gmail"
+                  soft
+                  on={() => open("Gmail discovery")}
+                />
+                {Platform.OS !== "web" && (
+                  <>
+                    <T w={700}>Dashboard preview</T>
+                    <T c={gray}>
+                      Keep totals and an open refund count in secure storage on
+                      this device. Previews expire after 24 hours. Turning this
+                      off removes the saved preview.
+                    </T>
+                    {enablePreview === null ? (
+                      <T>Preview setting unavailable</T>
+                    ) : (
+                      <Button
+                        soft
+                        disabled={busy}
+                        label={
+                          enablePreview
+                            ? "Turn off and clear preview"
+                            : "Enable saved preview"
+                        }
+                        on={() =>
+                          run(async () => {
+                            await configurePreview(!enablePreview);
+                            if (!enablePreview && !stale)
+                              remember(owner, records);
+                            displayPreference(!enablePreview);
+                          })
+                        }
+                      />
+                    )}
+                  </>
+                )}
+                <T w={700}>Account and support</T>
+                <PolicyLinks />
+                <Button
+                  soft
+                  label="Google Account connections"
+                  on={() =>
+                    run(async () => {
+                      await Linking.openURL(connections);
+                    })
+                  }
+                />
+                <Button
+                  soft
+                  label="Request account deletion"
+                  on={() => open("Request account deletion")}
+                />
+              </>
+            )}
+            {modal === "Request account deletion" && (
+              <>
+                <T w={700} size={19}>
+                  Delete your Backsy account
+                </T>
+                <T>
+                  This requests permanent removal of your login, profile,
+                  refunds, credits, transactions, Gmail connection and review
+                  data. Your Google account and original emails stay intact.
+                </T>
+                <T c={gray}>
+                  Send a request from your registered email. Support will verify
+                  ownership before removal. Opening the draft does not send it
+                  or delete anything.
+                </T>
+                <T w={600}>{contact}</T>
+                <T c={gray}>
+                  Never include passwords, PINs or statements. Disconnect Gmail
+                  now to stop scans immediately.
+                </T>
+                <Button
+                  label="Open email draft"
+                  on={() =>
+                    run(async () => {
+                      await Linking.openURL(removal);
+                    })
+                  }
+                />
+                <Button
+                  soft
+                  label="Manage Gmail"
+                  on={() => open("Gmail discovery")}
+                />
+                <Button soft label="Cancel" on={() => open("Privacy & data")} />
               </>
             )}
             {modal === "Gmail discovery" && (
@@ -2507,6 +2620,7 @@ function GmailReview({
   const [report, setReport] = useState<MailReport>();
   const [problem, setProblem] = useState("");
   const [disconnect, ask] = useState(false);
+  const [clearing, confirmClear] = useState(false);
   const [page, setPage] = useState(0);
   const [pin, setPin] = useState("");
   const [pending, setPending] = useState(false);
@@ -2556,6 +2670,14 @@ function GmailReview({
       try {
         await request("/gmail/" + path, body);
         ask(false);
+        confirmClear(false);
+        if (path === "clear" || path === "disconnect") {
+          ++sequence.current;
+          setReport(undefined);
+          setRanked([]);
+          setPin("");
+          setPending(false);
+        }
         setPage(0);
       } finally {
         await refresh();
@@ -2611,6 +2733,11 @@ function GmailReview({
           Review each suggestion before saving. Backsy cannot send, change or
           delete your emails.
         </T>
+        <T c={gray}>
+          Monitoring is off by default. You can pause it, erase review data or
+          disconnect at any time. Suggestions cover up to 30 days.
+        </T>
+        <PolicyLinks />
         {fallback}
         {!report.configured ? (
           <T>
@@ -2673,6 +2800,30 @@ function GmailReview({
           </>
         )}
         {!!problem && <T>{problem}</T>}
+      </>
+    );
+  if (clearing)
+    return (
+      <>
+        <T w={700} size={18}>
+          Clear Gmail review data?
+        </T>
+        <T>
+          This removes suggestions and the list of checked messages. Monitoring
+          will pause. Gmail stays connected and saved refunds stay intact. A
+          future scan can find these messages again.
+        </T>
+        <Button
+          disabled={busy}
+          label="Clear and pause"
+          on={() => action("clear")}
+        />
+        <Button
+          disabled={busy}
+          soft
+          label="Cancel"
+          on={() => confirmClear(false)}
+        />
       </>
     );
   if (disconnect)
@@ -2886,6 +3037,26 @@ function GmailReview({
           />
         </View>
       )}
+      <T c={gray}>
+        Suggestions and checked message IDs cover a rolling 30 days. Clearing
+        them pauses monitoring.
+      </T>
+      <Button
+        soft
+        disabled={busy}
+        label="Clear Gmail review data"
+        on={() => confirmClear(true)}
+      />
+      <Button
+        soft
+        disabled={busy}
+        label="Google Account connections"
+        on={() =>
+          run(async () => {
+            await Linking.openURL(connections);
+          })
+        }
+      />
       <Button
         soft
         disabled={busy}

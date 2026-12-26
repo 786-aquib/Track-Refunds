@@ -22,7 +22,7 @@ cp deploy/landing.html "$site/public/index.html"
 backend/.venv/bin/python deploy/stage-reset.py
 cp store/{home,icon,feature}.png mobile/assets/logo.png "$site/public/"
 printf 'User-agent: *\nAllow: /\nSitemap: https://backsy-refunds.vercel.app/sitemap.xml\n' > "$site/public/robots.txt"
-echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://backsy-refunds.vercel.app/</loc></url></urlset>' > "$site/public/sitemap.xml"
+python3 deploy/policies.py
 python3 - <<'PY'
 from pathlib import Path
 demo = Path(".local/site/public/demo.html")

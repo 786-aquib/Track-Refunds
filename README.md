@@ -168,3 +168,15 @@ LangGraph allows at most three tool rounds and six read-only calls. get_refunds,
 Gemini orders evidence and can write connecting prose. Python expands each evidence label and calculates all figures. Unsupported wording falls back to local evidence. Tool errors or timeouts can produce partial results or a local fallback. Confirm the displayed filter scope before acting. Langfuse receives aggregate timings, tool names, round count, mode, demo flag and failure status only. Python tracing of graph inputs is disabled.
 
 From backend, run .venv/bin/python -m unittest test_agent for offline regression checks. Run .venv/bin/python evaluate_agent.py --live for five synthetic tool-selection and evidence checks using Gemini quota. Use --limit 2 for a smaller run. No database data is read during live evaluation.
+
+## Phase 2 privacy controls
+
+Backsy keeps Gmail optional. Profile → Privacy & data links to Gmail discovery, the device preview preference, Google Account connections, the public policy pages and a private deletion request. The app opens an email draft. It never sends a request automatically. Direct database account deletion is not enabled in this release. Do not represent a submitted request as completed deletion.
+
+A connected user can pause monitoring, clear the encrypted review and checked IDs without unlinking, or disconnect to remove the connection. Gmail access can also be revoked at Google. A new scan can repopulate cleared suggestions. The worker expires review data at startup and approximately hourly while running. When offline, the server cannot run the cleanup task. Accounts are scoped by the verified Backsy login.
+
+- [Privacy](https://backsy-refunds.vercel.app/privacy) · [Terms](https://backsy-refunds.vercel.app/terms) · [Deletion requests](https://backsy-refunds.vercel.app/delete-account)
+- [Google verification notes and recorded-demo outline](deploy/google-verification.md)
+- Test public pages with `backend/.venv/bin/python -m unittest deploy.test_policies`. Build them as part of `bash deploy/stage.sh`.
+
+For a deletion request, acknowledge receipt privately. Verify the owner using a separate confirmation sent to the registered address. Never request credentials or codes. If the sender cannot verify ownership, do not disclose whether an account exists. Keep requests pending until an authorized removal process is available and verified. Explain delays, distinguish original messages and device exports from cloud records, and only confirm completion after the login and all associated active records are gone. Keep sensitive requests out of public issue trackers.
