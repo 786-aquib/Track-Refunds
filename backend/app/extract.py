@@ -11,6 +11,7 @@ from typing import Literal, TypedDict
 
 from fastapi import APIRouter, HTTPException
 import httpx
+from app.provider import generate_content
 from langgraph.graph import StateGraph, START, END
 from langsmith import tracing_context
 from PIL import Image, ImageOps
@@ -43,6 +44,7 @@ class State(TypedDict, total=False):
     source: Source
     text: str
     image: bytes
+    fallback: bool
     draft: Draft
 
 
@@ -168,6 +170,15 @@ def local(state: State):
 
 
 def gemini(state: State):
+    try:
+        return ask_gemini(state)
+    except HTTPException as error:
+        if error.status_code not in (429, 502, 503):
+            raise
+        return {**local(state), "fallback": True}
+
+
+def ask_gemini(state: State):
     if not settings.google_api_key:
         raise HTTPException(503, "Gemini is not configured. Try reading without Gemini.")
     part = (
@@ -181,7 +192,7 @@ def gemini(state: State):
         }
     )
     try:
-        response = httpx.post(
+        response = generate_content(
             f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
             headers={"x-goog-api-key": settings.google_api_key.get_secret_value()},
             json={
@@ -198,7 +209,7 @@ def gemini(state: State):
                     "responseJsonSchema": Draft.model_json_schema(),
                 },
             },
-            timeout=30,
+            timeout=22,
         )
         if response.status_code == 429:
             raise HTTPException(
@@ -232,6 +243,7 @@ workflow = graph.compile()
 
 
 class Preview(Draft):
+    fallback: bool = False
     estimated_due: date | None
 
 
@@ -239,7 +251,8 @@ class Preview(Draft):
 def extract(source: Source, owner: Owner) -> Preview:
     try:
         with tracing_context(enabled=False):
-            draft = workflow.invoke({"source": source})["draft"]
+            result = workflow.invoke({"source": source})
+            draft = result["draft"]
     except ValidationError:
         raise HTTPException(
             400, "Check the refund details or enter them manually."
@@ -256,6 +269,7 @@ def extract(source: Source, owner: Owner) -> Preview:
         "flipkart": "Shopping",
     }.get((draft.merchant or "").lower())
     return Preview(
+        fallback=result.get("fallback", False),
         **draft.model_copy(
             update={"category": category or draft.category}
         ).model_dump(),

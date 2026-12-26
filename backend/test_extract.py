@@ -1,3 +1,4 @@
+import httpx
 import base64
 import io
 import sys
@@ -30,6 +31,7 @@ class ExtractionTest(unittest.TestCase):
         self.assertEqual(
             response.json(),
             dict(
+                fallback=False,
                 merchant="Amazon",
                 amount="2499",
                 reference="402-881",
@@ -54,7 +56,7 @@ class ExtractionTest(unittest.TestCase):
         self.assertEqual(self.send(text="Hello").status_code, 400)
         self.assertEqual(self.send(image="not an image").status_code, 400)
         with patch.object(settings, "google_api_key", None):
-            self.assertEqual(self.send(text=message, gemini=True).status_code, 503)
+            self.assertTrue(self.send(text=message, gemini=True).json()["fallback"])
 
     @unittest.skipUnless(sys.platform == "darwin", "Apple Vision")
     def test_image(self):
@@ -88,7 +90,16 @@ class ExtractionTest(unittest.TestCase):
             )
             self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "fake")
             post.return_value.status_code = 429
-            self.assertEqual(self.send(text=message, gemini=True).status_code, 429)
+            self.assertTrue(self.send(text=message, gemini=True).json()["fallback"])
+            self.assertEqual(post.call_count, 2)
+            post.reset_mock()
+            post.return_value.status_code = 503
+            post.return_value.headers = {}
+            post.return_value.raise_for_status.side_effect = httpx.HTTPError("service unavailable")
+            result = self.send(text=message, gemini=True).json()
+            self.assertEqual(post.call_count, 2)
+            self.assertTrue(result["fallback"])
+            self.assertEqual(result["amount"], "2499")
 
     def test_deadline(self):
         def due(timeline, **options):
@@ -107,6 +118,13 @@ class ExtractionTest(unittest.TestCase):
 
 
 class PortableReaderTest(unittest.TestCase):
+    def test_screenshot_fallback(self):
+        from app.extract import gemini
+        with patch.object(settings, "google_api_key", None), patch("app.extract.recognize", return_value=message):
+            result = gemini({"image": b"fixture"})
+            self.assertTrue(result["fallback"])
+            self.assertEqual(result["draft"].amount, "2499")
+
     def test_reader(self):
         from app.extract import recognize
         with patch("app.extract.which", return_value="/bin/tesseract"), patch("app.extract.subprocess.run") as run:
