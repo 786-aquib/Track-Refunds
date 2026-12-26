@@ -93,7 +93,26 @@ def connect(owner: Owner):
             text("INSERT INTO gmail_auth(user_id) VALUES(:u) RETURNING ticket"),
             dict(u=owner),
         )
-    return {"url": f"{settings.gmail_origin}/api/v1/gmail/start?ticket={ticket}"}
+    route = "notice" if settings.gmail_origin.startswith("https://") else "start"
+    return {"url": f"{settings.gmail_origin}/api/v1/gmail/{route}?ticket={ticket}"}
+
+
+@router.get("/notice")
+def notice(ticket: UUID):
+    return HTMLResponse(
+        f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Connect Gmail · Backsy</title>
+        <main style="font:17px/1.55 system-ui;color:#161712;margin:8vh auto;max-width:430px;padding:24px">
+        <h1>Connect Gmail</h1>
+        <p>Backsy requests read-only access across your mailbox to find refund notices and bank credits.</p>
+        <p>Backsy’s hosted server processes matching emails. It does not send them to Gemini or store email bodies.
+        It stores encrypted access credentials and review details. You can disconnect in Gmail discovery.</p>
+        <p>Continue only if you started this request in your own app. Never share the pairing code.</p>
+        <a style="display:inline-block;padding:12px 24px;background:#b5fa66;border-radius:28px;color:inherit"
+        href="/api/v1/gmail/start?ticket={ticket}">Continue to Google</a>
+        <p>Close this page to cancel.</p></main>""",
+        headers={**HEADERS, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"},
+    )
 
 
 @router.get("/start")
@@ -108,7 +127,7 @@ def start(ticket: UUID):
             dict(t=ticket, s=state, c=seal([verifier, browser])),
         )
         if not updated:
-            raise HTTPException(400, "Link expired. Connect again from RefundRadar.")
+            raise HTTPException(400, "Link expired. Connect again from Backsy.")
     with oauth() as client:
         url, _ = client.create_authorization_url(
             "https://accounts.google.com/o/oauth2/v2/auth",
@@ -132,7 +151,7 @@ def start(ticket: UUID):
 
 def finish(message):
     result = HTMLResponse(
-        '<meta name="viewport" content="width=device-width"><title>RefundRadar</title><main style="font:18px system-ui;color:#164535;margin:12% auto;padding:24px;max-width:460px"><h2>RefundRadar</h2>'
+        '<meta name="viewport" content="width=device-width"><title>Backsy</title><main style="font:18px system-ui;color:#164535;margin:12% auto;padding:24px;max-width:460px"><h2>Backsy</h2>'
         + message
         + "</main>",
         headers=HEADERS,
@@ -143,7 +162,7 @@ def finish(message):
 
 @router.get("/callback")
 def callback(request: Request, state: str = "", code: str = ""):
-    failure = "Gmail connection was cancelled or expired. Return to RefundRadar and try again."
+    failure = "Gmail connection was cancelled or expired. Return to Backsy and try again."
     try:
         with engine.begin() as db:
             row = db.execute(
@@ -193,7 +212,7 @@ def callback(request: Request, state: str = "", code: str = ""):
                 ),
             )
         return finish(
-            f"Return to your own RefundRadar app and enter this code within 10 minutes. Never share it.<h2>{pin}</h2>"
+            f"Return to your own Backsy app and enter this code within 10 minutes. Never share it.<h2>{pin}</h2>"
         )
     except Exception as exc:
         log.warning("Google callback failed (%s)", type(exc).__name__)

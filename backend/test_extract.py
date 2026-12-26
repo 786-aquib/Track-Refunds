@@ -104,3 +104,28 @@ class ExtractionTest(unittest.TestCase):
         )
         self.assertEqual(due("7-5 days").status_code, 400)
         self.assertEqual(due("5 working days", state="ZZ").status_code, 400)
+
+
+class PortableReaderTest(unittest.TestCase):
+    def test_reader(self):
+        from app.extract import recognize
+        with patch("app.extract.which", return_value="/bin/tesseract"), patch("app.extract.subprocess.run") as run:
+            run.return_value.stdout = message.encode()
+            self.assertEqual(recognize(b"image"), message)
+            self.assertEqual(run.call_args.kwargs["input"], b"image")
+            self.assertEqual(run.call_args.kwargs["timeout"], 12)
+
+    def test_missing_reader(self):
+        from app.extract import recognize, HTTPException
+        with patch("app.extract.which", return_value=None), patch("app.extract.find_spec", return_value=None):
+            with self.assertRaises(HTTPException) as result:
+                recognize(b"image")
+            self.assertEqual(result.exception.status_code, 503)
+
+    def test_hosted_notice(self):
+        from app.gmail import notice
+        ticket = uuid4()
+        response = notice(ticket)
+        self.assertIn(b"hosted server", response.body)
+        self.assertIn(str(ticket).encode(), response.body)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")

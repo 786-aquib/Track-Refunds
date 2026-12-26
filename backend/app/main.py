@@ -9,12 +9,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import current_user, keys
-from app.db import engine
+from app.db import engine, settings
 from app.ledger import router
 from app.reconcile import router as reconciliation_router
 from app.extract import router as extraction_router
 
-app = FastAPI(title="RefundRadar API", version="0.3.0", lifespan=gmail.lifespan)
+app = FastAPI(title="Backsy API", version="0.4.0", lifespan=gmail.lifespan)
 
 
 app.add_middleware(
@@ -28,6 +28,16 @@ app.add_middleware(
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/capabilities")
+def capabilities():
+    from app.extract import screenshot_available
+    return {
+        "gemini_configured": bool(settings.google_api_key),
+        "gmail_configured": gmail.configured(),
+        "screenshot_reader": screenshot_available(),
+    }
 
 
 @app.get("/ready")
