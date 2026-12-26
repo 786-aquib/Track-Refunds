@@ -7,6 +7,7 @@ from time import monotonic
 from typing import Annotated, TypedDict
 
 import httpx
+from app.provider import generate_content
 from fastapi import APIRouter, Response
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
@@ -95,7 +96,7 @@ def generate(messages, remaining, final):
     config = {"mode": "ANY"}
     if final:
         config["allowedFunctionNames"] = ["finish"]
-    result = httpx.post(
+    result = generate_content(
         f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
         headers={"x-goog-api-key": settings.google_api_key.get_secret_value()},
         json={
