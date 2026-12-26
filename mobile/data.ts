@@ -1,3 +1,4 @@
+import { bounded } from "./deadline";
 import { Platform } from "react-native";
 import { createClient } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
@@ -6,12 +7,20 @@ import * as Picker from "expo-document-picker";
 import { File } from "expo-file-system";
 import Papa from "papaparse";
 
+export const publicDemo =
+  Platform.OS === "web" && process.env.EXPO_PUBLIC_DEMO === "true";
 export const auth = createClient(
   process.env.EXPO_PUBLIC_SUPABASE_URL!,
   process.env.EXPO_PUBLIC_SUPABASE_KEY!,
   {
+    global: {
+      fetch: (input, init) =>
+        bounded((signal) => fetch(input, { ...init, signal }), 15000),
+    },
     auth: {
       detectSessionInUrl: false,
+      persistSession: !publicDemo,
+      autoRefreshToken: !publicDemo,
       storage:
         Platform.OS === "web"
           ? undefined
@@ -23,8 +32,40 @@ export const auth = createClient(
     },
   },
 ).auth;
-const api = process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
-export async function request(path: string, body?: object) {
+const api = (
+  process.env.EXPO_PUBLIC_API_URL ||
+  (Platform.OS === "web"
+    ? "http://127.0.0.1:8000/api/v1"
+    : "https://refundradar-api-utjy.onrender.com/api/v1")
+).replace(/\/+$/, "");
+export function warmServer() {
+  if (!publicDemo && Platform.OS !== "web" && api.startsWith("https://"))
+    void bounded(
+      (signal) => fetch(new URL("/health", api).href, { signal }),
+      18000,
+    ).catch(() => {});
+}
+export function request(path: string, body?: object) {
+  return bounded(
+    (signal) => perform(path, body, signal),
+    path === "/insights" || path === "/profile" ? 18000 : 60000,
+  );
+}
+async function perform(
+  path: string,
+  body: object | undefined,
+  signal: AbortSignal,
+) {
+  if (publicDemo) {
+    const response = await fetch("/api/demo", {
+      signal,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, body: body || {} }),
+    });
+    if (!response.ok) throw Error("Could not load the sample. Please retry.");
+    return response.json();
+  }
   const { data } = await auth.getSession();
   if (!data.session) throw Error("Please sign in again.");
   const recovery =
@@ -32,12 +73,12 @@ export async function request(path: string, body?: object) {
   const gmail = path.startsWith("/gmail/");
   const statement = path.startsWith("/statements/");
   if (
-    (gmail || statement || recovery) &&
     !/^https:\/\//.test(api) &&
     !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(api)
   )
     throw Error("Use HTTPS or localhost for financial data.");
   const res = await fetch(api + path, {
+    signal,
     method:
       ((statement || gmail || recovery) && body) ||
       path === "/extract" ||
@@ -88,13 +129,19 @@ export async function request(path: string, body?: object) {
     );
   return res.json();
 }
-export async function loadRefunds() {
-  const rows: Refund[] = [];
-  while (true) {
-    const page = await request("/refunds?limit=200&offset=" + rows.length);
-    rows.push(...page);
-    if (page.length < 200) return rows;
-  }
+export function loadRefunds() {
+  return bounded(async (signal) => {
+    const rows: Refund[] = [];
+    while (true) {
+      const page = await perform(
+        "/refunds?limit=200&offset=" + rows.length,
+        undefined,
+        signal,
+      );
+      rows.push(...page);
+      if (page.length < 200) return rows;
+    }
+  }, 20000);
 }
 export type Refund = {
   initiated_on?: string | null;
@@ -129,10 +176,10 @@ export const dateLabel = (date: string | null) =>
 export const remaining = (r: Refund) => r.expected_paise - r.received_paise;
 export const overdue = (r: Refund) =>
   remaining(r) > 0 && !!r.expected_by && r.expected_by < day();
-export const status = (r: Refund) =>
+export const status = (r: Refund, today = day()) =>
   !remaining(r)
     ? "Received"
-    : overdue(r)
+    : r.expected_by && r.expected_by < today
       ? "Overdue"
       : r.received_paise
         ? "Partial"
@@ -176,31 +223,33 @@ export function create(
     created_at: new Date().toISOString(),
   };
 }
-export const samples: Refund[] = [
-  ["Amazon", 2499, 2499, -1, "402-881"],
-  ["Flipkart", 3499, 0, -3, "OD3291"],
-  ["Myntra", 1299, 0, 4, "MYN-774"],
-  ["Swiggy", 349, 349, -2, "SWG-119"],
-  ["IRCTC", 1850, 1100, 3, "482190"],
-  ["Zomato", 725, 0, 5, "ZOM-218"],
-  ["MakeMyTrip", 2251, 0, -1, "MMT-048"],
-  ["Blinkit", 476, 0, 6, "BL-112"],
-  ["Ajio", 250, 0, 7, "AJ-443"],
-  ["IKEA", 15252, 15252, -4, "IK-187"],
-].map((row, i) => {
-  const [merchant, amount, received, offset, reference] = row as [
-    string,
-    number,
-    number,
-    number,
-    string,
-  ];
-  return {
-    ...create(merchant, String(amount), day(offset), reference, String(i)),
-    received_paise: received * 100,
-    created_at: day(-i),
-  };
-});
+export const samples: Refund[] = !publicDemo
+  ? []
+  : [
+      ["Amazon", 2499, 2499, -1, "402-881"],
+      ["Flipkart", 3499, 0, -3, "OD3291"],
+      ["Myntra", 1299, 0, 4, "MYN-774"],
+      ["Swiggy", 349, 349, -2, "SWG-119"],
+      ["IRCTC", 1850, 1100, 3, "482190"],
+      ["Zomato", 725, 0, 5, "ZOM-218"],
+      ["MakeMyTrip", 2251, 0, -1, "MMT-048"],
+      ["Blinkit", 476, 0, 6, "BL-112"],
+      ["Ajio", 250, 0, 7, "AJ-443"],
+      ["IKEA", 15252, 15252, -4, "IK-187"],
+    ].map((row, i) => {
+      const [merchant, amount, received, offset, reference] = row as [
+        string,
+        number,
+        number,
+        number,
+        string,
+      ];
+      return {
+        ...create(merchant, String(amount), day(offset), reference, String(i)),
+        received_paise: received * 100,
+        created_at: day(-i),
+      };
+    });
 export async function readCSV() {
   const result = await Picker.getDocumentAsync({ type: "*/*" });
   if (result.canceled) return null;

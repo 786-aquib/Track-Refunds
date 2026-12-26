@@ -1,6 +1,7 @@
+import { Status, Progress } from "./Status";
+import { publicDemo } from "./data";
 import React, { useState, useEffect, useRef } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -67,12 +68,12 @@ type Reply = {
     due: string | null;
   }[];
 };
-const green = "#08785a",
-  ink = "#16352e",
-  gray = "#526c66",
-  mint = "#e0f6ec",
+const green = "#3b710f",
+  ink = "#161712",
+  gray = "#54584e",
+  mint = "#e5f9ca",
   orange = "#aa4728",
-  line = "#e0ebe6";
+  line = "#dbdfd6";
 const card = {
   backgroundColor: "white",
   borderRadius: 20,
@@ -305,10 +306,11 @@ function Chat({
           <View style={row}>
             <View style={{ flex: 1 }}>
               <Label size={19} bold>
-                Ask RefundRadar
+                Ask Backsy
               </Label>
               <Label size={12} color={green}>
-                {demo ? "Fictional sample" : "Your refunds"} · Read only
+                {demo ? "Separate fictional ledger" : "Your refunds"} · Read
+                only
               </Label>
             </View>
             {!!turns.length && (
@@ -450,28 +452,32 @@ function Chat({
                     Checking your question against refund tools…
                   </Label>
                 )}
-                <ActivityIndicator color={green} />
+                <Progress label="Thinking…" />
               </>
             )}
           </ScrollView>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: ai }}
-            disabled={!!pending}
-            onPress={() => {
-              remember([]);
-              toggle((v) => !v);
-            }}
-          >
-            <Label color={green} size={13} bold>
-              {ai ? "✓ Gemini agent on" : "Gemini agent · Off"}
-            </Label>
-            <Label color={gray} size={11}>
-              {ai
-                ? "Sends this question, up to five prior agent questions and tool status to Gemini. Avoid private details."
-                : "Local mode. Turning on shares agent questions and tool status with Gemini. Ledger rows stay local."}
-            </Label>
-          </Pressable>
+          {!publicDemo && (
+            <>
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityState={{ checked: ai }}
+                disabled={!!pending}
+                onPress={() => {
+                  remember([]);
+                  toggle((v) => !v);
+                }}
+              >
+                <Label color={green} size={13} bold>
+                  {ai ? "✓ Gemini agent on" : "Gemini agent · Off"}
+                </Label>
+                <Label color={gray} size={11}>
+                  {ai
+                    ? "Sends this question, up to five prior agent questions and tool status to Gemini. Avoid private details."
+                    : "Backsy answers on its server. Turning on Gemini shares questions and tool status with Google. Ledger rows stay on Backsy."}
+                </Label>
+              </Pressable>
+            </>
+          )}
           <View style={{ ...row, paddingBottom: 15 }}>
             <TextInput
               style={{
@@ -520,7 +526,7 @@ export function Insights({
   records: Refund[];
   detail: (r: Refund) => void;
 }) {
-  const [demo, sample] = useState(false);
+  const demo = publicDemo;
   const [chat, open] = useState(false);
   const [retry, refresh] = useState(0);
   const [result, save] = useState<{ demo: boolean; report?: Report }>();
@@ -546,41 +552,33 @@ export function Insights({
       detail(record);
     }
   }
-  if (!result || result.demo !== demo)
-    return <ActivityIndicator color={green} />;
+  if (!result || result.demo !== demo) return <Status subject="insights" />;
   if (!r)
     return (
-      <Pressable style={card} onPress={() => refresh((v) => v + 1)}>
-        <Label>Insights unavailable. Tap to retry.</Label>
-      </Pressable>
+      <Status
+        subject="insights"
+        retry={() => {
+          save(undefined);
+          refresh((v) => v + 1);
+        }}
+      />
     );
   return (
     <>
       <View style={row}>
         <Label size={13} color={demo ? orange : gray}>
-          {demo ? "Fictional sample" : "All time · IST"}
+          {demo ? "Separate fictional ledger" : "All time · IST"}
         </Label>
-        <Pressable
-          style={chip}
-          onPress={() => {
-            sample(!demo);
-            expand(false);
-          }}
-        >
-          <Label color={green} bold size={13}>
-            {demo ? "My refunds" : "Try sample data"}
-          </Label>
-        </Pressable>
       </View>
       <Pressable
         accessibilityRole="button"
         onPress={() => open(true)}
-        style={{ ...card, backgroundColor: green, ...row }}
+        style={{ ...card, backgroundColor: "#191a16", ...row }}
       >
         <MessagesSquare color="white" />
         <View style={{ flex: 1, gap: 3 }}>
           <Label size={17} bold color="white">
-            Ask RefundRadar
+            Ask Backsy
           </Label>
           <Label size={12} color="white">
             Which refunds need a follow-up?
@@ -623,7 +621,7 @@ export function Insights({
         <Label color={gray} size={12}>
           {r.count
             ? "Average uses full confirmations with known start and end dates."
-            : "Add a refund or try sample data to explore the dashboard."}
+            : "Add your first refund to see insights here."}
         </Label>
       </View>
       {!!r.count && (

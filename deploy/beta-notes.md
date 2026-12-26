@@ -1,0 +1,15 @@
+Backsy is a personal refund tracker for Android. This is an early test build distributed directly, outside Google Play.
+
+Import an individual email or screenshot without connecting Gmail. Automatic Gmail access is limited to approved Google testers.
+
+### Try it
+1. Download the attached **Backsy-1.0.0-beta.4.apk** on your Android phone. The source archives are for developers.
+2. Open the APK. If Android asks, allow installation for the app that opened this file only if you trust this release. Turn that permission off again after installing.
+3. Sign in or create an account, then add a fictional refund. Record ₹750 received against a ₹2,000 refund and check that ₹1,250 remains outstanding.
+
+Sample records are now exclusive to the [web demo](https://backsy-refunds.vercel.app/demo). Signing in uses a hosted service and saves account records to the cloud. Use fictional test data only. Gemini is optional and sends selected content to Google. Mobile password recovery is unavailable. The server can take a minute to wake up. No Expo Go installation is required.
+
+### Feedback
+[Open a public GitHub issue](https://github.com/786-aquib/Track-Refunds/issues/new). Include the Android version, steps and expected result. Never post personal information, real transactions, order IDs, account details or private screenshots.
+
+The attached checksum is for verifying the APK download. GitHub's automatic source archives reflect the repository tag and do not include all changes in this preview build.

@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "RefundRadar",
+    "name": "Backsy",
     "icon": "./assets/icon.png",
     "web": {
       "favicon": "./assets/icon.png"
     },
-    "slug": "refundradar",
-    "version": "1.0.0",
+    "slug": "backsy",
+    "version": "1.0.0-beta.4",
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-secure-store",
@@ -17,6 +17,20 @@
         }
       ],
       "expo-sharing"
-    ]
+    ],
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#ffffff"
+      },
+      "package": "com.aquibmahmood.backsy",
+      "versionCode": 4,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    }
   }
 }

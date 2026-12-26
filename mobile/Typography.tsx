@@ -16,13 +16,13 @@ const hand: Record<number, string> = {
   700: "PlaypenSans_700Bold",
 };
 const Typeface = createContext({
-  fonts: hand,
-  handwritten: true,
+  fonts: classic,
+  handwritten: false,
   choose: (_value: boolean) => {},
 });
 
 export function Typography({ children }: { children: React.ReactNode }) {
-  const [handwritten, set] = useState(true);
+  const [handwritten, set] = useState(false);
   useEffect(() => {
     let active = true;
     async function restore() {
@@ -30,7 +30,7 @@ export function Typography({ children }: { children: React.ReactNode }) {
         Platform.OS === "web"
           ? localStorage.getItem(key)
           : await Store.getItemAsync(key);
-      if (active) set(value !== "classic");
+      if (active) set(value === "hand");
     }
     restore().catch(() => {});
     return () => {

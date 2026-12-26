@@ -1,3 +1,10 @@
+import { Status, Progress, Notice, ScreenBoundary } from "./Status";
+import { useFonts } from "expo-font";
+import { StatusBar } from "expo-status-bar";
+import { summarize } from "./ledgerSummary";
+import { Anton_400Regular } from "@expo-google-fonts/anton";
+import { ReceiptArt, Rise } from "./Motion";
+import { publicDemo, warmServer } from "./data";
 import { Insights } from "./Insights";
 import {
   loadPacket,
@@ -8,18 +15,22 @@ import {
 } from "./followup";
 import { timeline } from "./timeline";
 import { Typography, useTypography } from "./Typography";
-import {
-  PlaypenSans_400Regular,
-  PlaypenSans_500Medium,
-  PlaypenSans_600SemiBold,
-  PlaypenSans_700Bold,
-} from "@expo-google-fonts/playpen-sans";
+import { PlaypenSans_400Regular } from "@expo-google-fonts/playpen-sans/400Regular";
+import { PlaypenSans_500Medium } from "@expo-google-fonts/playpen-sans/500Medium";
+import { PlaypenSans_600SemiBold } from "@expo-google-fonts/playpen-sans/600SemiBold";
+import { PlaypenSans_700Bold } from "@expo-google-fonts/playpen-sans/700Bold";
 import { useReminders } from "./reminders";
 
 import { parseStatement, suggestions, type Credit } from "./statement";
 import { Access, modes, RecoveryScreen } from "./Access";
 import { recovery } from "./recovery";
-import React, { useCallback, useEffect, useState, useRef } from "react";
+import React, {
+  useMemo,
+  useCallback,
+  useEffect,
+  useState,
+  useRef,
+} from "react";
 import {
   View,
   Text,
@@ -30,18 +41,15 @@ import {
   Image,
   Modal,
   useWindowDimensions,
-  ActivityIndicator,
+  KeyboardAvoidingView,
   AppState,
   Linking,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import {
-  useFonts,
-  Inter_400Regular,
-  Inter_500Medium,
-  Inter_600SemiBold,
-  Inter_700Bold,
-} from "@expo-google-fonts/inter";
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import {
   House,
   ReceiptText,
@@ -56,13 +64,7 @@ import {
   Check,
   CalendarDays,
 } from "lucide-react-native";
-import Svg, {
-  Circle,
-  Path,
-  Defs,
-  LinearGradient,
-  Stop,
-} from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 import {
   auth,
   pickScreenshot,
@@ -84,11 +86,11 @@ import {
   pick,
 } from "./data";
 
-const green = "#08785a",
-  ink = "#162f29",
-  gray = "#61756f",
-  line = "#e3ebe7",
-  mint = "#def5ea";
+const green = "#3b710f",
+  ink = "#161712",
+  gray = "#54584e",
+  line = "#dbdfd6",
+  mint = "#e5f9ca";
 const row = { flexDirection: "row", alignItems: "center" } as const;
 const between = { ...row, justifyContent: "space-between" } as const;
 const card = {
@@ -103,12 +105,12 @@ const input = {
   fontSize: 15,
   padding: 13,
   borderWidth: 1,
-  borderColor: "#d5dfdb",
+  borderColor: "#dbdfd6",
   borderRadius: 12,
   color: ink,
 };
 const tones = {
-  Received: ["#e1f6ec", green],
+  Received: ["#e5f9ca", green],
   Overdue: ["#ffebe8", "#bc4337"],
   Pending: ["#fff4d9", "#916007"],
   Partial: ["#e8efff", "#3a62ac"],
@@ -165,67 +167,21 @@ function Button({
         ...row,
         justifyContent: "center",
         gap: 7,
-        backgroundColor: soft ? "white" : green,
+        backgroundColor: soft ? "white" : "#b5fa66",
         borderWidth: 1,
-        borderColor: soft ? line : green,
+        borderColor: soft ? line : "#b5fa66",
         paddingHorizontal: 13,
         minHeight: 46,
-        borderRadius: 13,
+        borderRadius: 30,
+        transform: [{ scale: pressed ? 0.96 : 1 }],
         opacity: pressed || disabled ? 0.65 : 1,
       })}
     >
       {icon}
-      <T size={14} w={600} c={soft ? ink : "white"}>
+      <T size={14} w={600} c={ink}>
         {label}
       </T>
     </Pressable>
-  );
-}
-function Scan() {
-  return (
-    <View
-      pointerEvents="none"
-      style={{ position: "absolute", right: -38, top: -57 }}
-    >
-      <Svg width={252} height={252} viewBox="0 0 252 252">
-        <Defs>
-          <LinearGradient id="beam" x1="0" y1="1" x2="1" y2="0">
-            <Stop offset="0" stopColor="#39bf8d" stopOpacity=".04" />
-            <Stop offset="1" stopColor="#39bf8d" stopOpacity=".42" />
-          </LinearGradient>
-        </Defs>
-        {[32, 57, 82, 107, 126].map((r) => (
-          <Circle
-            key={r}
-            cx={126}
-            cy={126}
-            r={r}
-            fill="none"
-            stroke="#83ccb1"
-            strokeOpacity=".48"
-            strokeDasharray={r === 82 ? "3 4" : undefined}
-          />
-        ))}
-        <Path d="M126 126L131 19 A107 107 0 0 1 220 75Z" fill="url(#beam)" />
-        <Path d="M126 126L220 75" stroke="#40ae86" strokeWidth={1.6} />
-        {[
-          [126, 126],
-          [76, 99],
-          [152, 144],
-          [174, 101],
-        ].map(([x, y]) => (
-          <Circle
-            key={x}
-            cx={x}
-            cy={y}
-            r={x === 126 ? 7 : 4}
-            fill={green}
-            stroke="#c3efdc"
-            strokeWidth={2}
-          />
-        ))}
-      </Svg>
-    </View>
   );
 }
 function Merchant({ name }: { name: string }) {
@@ -271,7 +227,8 @@ function Merchant({ name }: { name: string }) {
   );
 }
 export default function App() {
-  const [fonts, error] = useFonts({
+  useFonts({
+    Anton_400Regular,
     PlaypenSans_400Regular,
     PlaypenSans_500Medium,
     PlaypenSans_600SemiBold,
@@ -284,16 +241,11 @@ export default function App() {
   return (
     <Typography>
       <SafeAreaProvider>
-        <SafeAreaView style={{ flex: 1, backgroundColor: "#f6f9f7" }}>
-          {fonts || error ? (
-            recovery ? (
-              <RecoveryScreen />
-            ) : (
-              <Dashboard />
-            )
-          ) : (
-            <ActivityIndicator />
-          )}
+        <StatusBar style="dark" />
+        <SafeAreaView style={{ flex: 1, backgroundColor: "#fafbf6" }}>
+          <ScreenBoundary>
+            {recovery ? <RecoveryScreen /> : <Dashboard />}
+          </ScreenBoundary>
         </SafeAreaView>
       </SafeAreaProvider>
     </Typography>
@@ -303,6 +255,7 @@ function Dashboard() {
   const { handwritten, choose } = useTypography();
   const { width } = useWindowDimensions(),
     wide = width >= 930;
+  const [limit, setLimit] = useState(30);
   const [page, go] = useState("Home"),
     [modal, show] = useState(""),
     [filter, setFilter] = useState("All"),
@@ -311,13 +264,15 @@ function Dashboard() {
     [selected, select] = useState<Refund>(),
     [batch, preview] = useState<Refund[]>([]);
   const [user, login] = useState(""),
-    [name, setName] = useState("Aquib"),
+    [name, setName] = useState(publicDemo ? "Aquib" : ""),
     [busy, wait] = useState(false),
     [message, note] = useState(""),
-    [loading, load] = useState(true);
+    [loading, load] = useState(!publicDemo);
   const [fields, edit] = useState<Record<string, string>>({}),
     [period, periodSet] = useState("All time");
   const [owner, setOwner] = useState("");
+  const [restoreAttempt, retryRestore] = useState(0);
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const alerts = useReminders(owner, records, loading || failed);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
@@ -330,14 +285,17 @@ function Dashboard() {
   function navigate(title: string, choice = "All") {
     go(title);
     setFilter(choice);
+    setLimit(30);
     search("");
     show("");
     note("");
     scroll.current?.scrollTo({ y: 0 });
   }
+  const [packet, setPacket] = useState<Packet>();
   const sync = useCallback(async (email: string, account: string) => {
     setOwner(account);
     setFailed(false);
+    note("");
     const id = ++generation.current;
     login(email);
     navigate("Home");
@@ -345,43 +303,66 @@ function Dashboard() {
     select(undefined);
     preview([]);
     edit({});
-    setName(email ? email.split("@")[0] : "Aquib");
-    set(email ? [] : samples);
+    setName(email ? email.split("@")[0] : publicDemo ? "Aquib" : "");
+    setPacket(undefined);
+    set(publicDemo ? samples : []);
     load(Boolean(email));
     if (!email) return;
+    const ledger = loadRefunds();
+    void request("/profile")
+      .then((profile) => {
+        if (generation.current === id && profile.display_name)
+          setName((current) =>
+            current === email.split("@")[0] ? profile.display_name : current,
+          );
+      })
+      .catch(() => {});
     try {
-      const [rows, profile] = await Promise.all([
-        loadRefunds(),
-        request("/profile"),
-      ]);
-      if (generation.current === id) {
-        set(rows);
-        if (profile.display_name) setName(profile.display_name);
-      }
+      const rows = await ledger;
+      if (id === generation.current) set(rows);
     } catch {
       if (id === generation.current) setFailed(true);
-      if (id === generation.current)
-        note("Unable to load your account. Check the API connection.");
     } finally {
       if (id === generation.current) load(false);
     }
   }, []);
   useEffect(() => {
+    if (publicDemo) return;
+    const restoreTimer = setTimeout(() => setRestoreFailed(true), 20000);
     let activeUser: string | undefined;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    function refresh(state: string) {
+      if (state === "active") auth.startAutoRefresh();
+      else auth.stopAutoRefresh();
+    }
+    const lifecycle =
+      Platform.OS === "web"
+        ? undefined
+        : AppState.addEventListener("change", refresh);
+    if (lifecycle) refresh(AppState.currentState ?? "active");
     const { data } = auth.onAuthStateChange((event, session) => {
       if (
         event === "INITIAL_SESSION" ||
         event === "SIGNED_OUT" ||
         (event === "SIGNED_IN" && session?.user.id !== activeUser)
       ) {
+        clearTimeout(restoreTimer);
+        setRestoreFailed(false);
         activeUser = session?.user.id;
         const email = session?.user.email || "";
         const account = activeUser || "";
-        setTimeout(() => sync(email, account), 0);
+        clearTimeout(pending);
+        pending = setTimeout(() => sync(email, account), 0);
       }
     });
-    return () => data.subscription.unsubscribe();
-  }, [sync]);
+    return () => {
+      clearTimeout(pending);
+      clearTimeout(restoreTimer);
+      lifecycle?.remove();
+      if (lifecycle) auth.stopAutoRefresh();
+      data.subscription.unsubscribe();
+    };
+  }, [sync, restoreAttempt]);
   useEffect(() => {
     if (!owner || loading || failed || busy) return;
     let current = true;
@@ -450,26 +431,36 @@ function Dashboard() {
       else show("");
     }
   }
-  const visible = records.filter(
-    (r) =>
-      period === "All time" || r.created_at.slice(0, 7) === day().slice(0, 7),
+  const today = day();
+  const {
+    visible,
+    merchants,
+    outstanding,
+    received,
+    lateAmount,
+    lateCount,
+    openCount,
+  } = useMemo(
+    () => summarize(records, period, today),
+    [records, period, today],
   );
-  const late = visible.filter(overdue);
-  const total = (rows: Refund[], get = remaining) =>
-    rows.reduce((sum, r) => sum + get(r), 0);
   const stats = [
-    ["Received", total(visible, (r) => r.received_paise), green],
-    ["Pending", total(visible) - total(late), "#e9ac3f"],
-    ["Overdue", total(late), "#e37666"],
+    ["Received", received, green],
+    ["Pending", outstanding - lateAmount, "#fe9e29"],
+    ["Overdue", lateAmount, "#e37666"],
   ] as const;
-  const filtered = visible.filter(
-    (r) =>
-      (filter === "All" || status(r) === filter) &&
-      (r.merchant + " " + (r.reference || ""))
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
-  const [packet, setPacket] = useState<Packet>();
+  const filtered = useMemo(() => {
+    if (filter === "All" && !query) return visible;
+    const term = query.toLowerCase();
+    return visible.filter(
+      (r) =>
+        (filter === "All" || status(r, today) === filter) &&
+        (!term ||
+          (r.merchant + " " + (r.reference || ""))
+            .toLowerCase()
+            .includes(term)),
+    );
+  }, [filter, query, visible, today]);
   function startRecovery(id: string) {
     const session = generation.current;
     run(async () => {
@@ -533,18 +524,26 @@ function Dashboard() {
     return (
       <Pressable
         key={p}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: active }}
         onPress={() => navigate(p)}
-        style={{
+        style={({ pressed }) => ({
+          transform: [{ scale: pressed ? 0.94 : 1 }],
           ...row,
           flexDirection: wide ? "row" : "column",
-          padding: wide ? 14 : 4,
+          flex: wide ? undefined : 1,
+          padding: wide ? 14 : 7,
           gap: wide ? 12 : 4,
-          backgroundColor: active && wide ? mint : "transparent",
-          borderRadius: 12,
-        }}
+          backgroundColor: active ? "#b5fa66" : "transparent",
+          borderRadius: 26,
+        })}
       >
-        <Icon size={21} color={active ? green : gray} />
-        <T size={wide ? 15 : 11} w={600} c={active ? green : gray}>
+        <Icon size={21} color={active ? ink : wide ? gray : "#fafbf6"} />
+        <T
+          size={wide ? 15 : 10}
+          w={600}
+          c={active ? ink : wide ? gray : "#fafbf6"}
+        >
           {p}
         </T>
       </Pressable>
@@ -570,11 +569,12 @@ function Dashboard() {
   const brand = (
     <View style={{ ...row, gap: 8 }}>
       <Image
-        source={require("./assets/icon.png")}
-        style={{ width: 34, height: 34, borderRadius: 10 }}
+        source={require("./assets/logo.png")}
+        resizeMode="contain"
+        style={{ width: 34, height: 34 }}
       />
       <T w={700} size={20}>
-        RefundRadar
+        Backsy
       </T>
     </View>
   );
@@ -584,9 +584,9 @@ function Dashboard() {
       style={{
         ...row,
         gap: 6,
-        padding: 9,
+        padding: 10,
         backgroundColor: "white",
-        borderRadius: 10,
+        borderRadius: 28,
         borderWidth: 1,
         borderColor: line,
       }}
@@ -596,119 +596,121 @@ function Dashboard() {
     </Pressable>
   );
   const hero = (
-    <View
-      style={{
-        ...card,
-        overflow: "hidden",
-        backgroundColor: "#e2f6ec",
-        borderColor: "#cdebdc",
-        padding: wide ? 26 : 19,
-        gap: 6,
-      }}
-    >
-      <Scan />
-      <T c="#376557" w={600}>
-        Outstanding refunds
-      </T>
-      <T size={wide ? 43 : 36} w={700}>
-        {cash(total(visible))}
-      </T>
-      <T size={13} c={gray}>
-        Across {visible.filter(remaining).length} refunds
-      </T>
+    <>
       <View
         style={{
-          ...row,
-          gap: 3,
-          marginTop: 21,
-          marginBottom: 11,
-          height: 7,
-          backgroundColor: "#cce6db",
-          borderRadius: 10,
+          ...card,
+          padding: 0,
+          borderWidth: 0,
+          borderRadius: 26,
           overflow: "hidden",
         }}
       >
-        {stats.map(
-          ([label, value, color]) =>
-            value > 0 && (
-              <View
-                key={label}
-                style={{ flex: value, height: 7, backgroundColor: color }}
-              />
-            ),
-        )}
-      </View>
-      <View style={between}>
-        {stats.map(([label, value, color]) => (
-          <View key={label} style={{ gap: 6 }}>
-            <View style={{ ...row, gap: 5 }}>
-              <View
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 5,
-                  backgroundColor: color,
-                }}
-              />
-              <T c="#49685e" size={12}>
-                {label}
-              </T>
-            </View>
-            <T w={700} size={wide ? 20 : 16}>
-              {cash(value)}
+        <View
+          style={{
+            backgroundColor: "#b5fa66",
+            padding: 20,
+            minHeight: 138,
+            justifyContent: "center",
+            gap: 4,
+          }}
+        >
+          <ReceiptArt />
+          <View style={{ marginRight: 99, gap: 3 }}>
+            <T size={13} w={600}>
+              Outstanding refunds
+            </T>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: wide ? 46 : 38,
+                letterSpacing: -1.7,
+                color: ink,
+              }}
+            >
+              {cash(outstanding)}
+            </Text>
+            <T size={13} c="#345411">
+              {openCount} open {openCount === 1 ? "refund" : "refunds"}
             </T>
           </View>
-        ))}
+        </View>
+        <View style={{ padding: 17 }}>
+          <View style={between}>
+            {stats.map(([label, value, color]) => (
+              <View key={label} style={{ gap: 6 }}>
+                <View style={{ ...row, gap: 5 }}>
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 5,
+                      backgroundColor: color,
+                    }}
+                  />
+                  <T c="#54584e" size={12}>
+                    {label}
+                  </T>
+                </View>
+                <T w={700} size={wide ? 20 : 16}>
+                  {cash(value)}
+                </T>
+              </View>
+            ))}
+          </View>
+        </View>
       </View>
-    </View>
+    </>
   );
   const actions = (
     <View style={{ ...row, gap: 10 }}>
       <View style={{ flex: 1 }}>
         <Button
           soft
-          label="Import"
+          label={publicDemo ? "Statement" : "Import"}
           icon={<Upload size={17} color={ink} />}
-          on={() => open("Import")}
+          on={() => open(publicDemo ? "Bank statement" : "Import")}
         />
       </View>
       <View style={{ flex: 1 }}>
         <Button
           label="Add refund"
-          icon={<Plus size={18} color="white" />}
+          icon={<Plus size={18} color={ink} />}
           on={() => open("Add refund")}
         />
       </View>
     </View>
   );
   const alert =
-    late.length > 0 ? (
+    lateCount > 0 ? (
       <Pressable
         onPress={() => navigate("Refunds", "Overdue")}
         style={{
           ...row,
           padding: 15,
           gap: 11,
-          backgroundColor: "#fff3e9",
+          backgroundColor: "#ffdfbd",
           borderRadius: 15,
         }}
       >
         <Clock3 size={21} color="#ae501f" />
         <View style={{ flex: 1, gap: 4 }}>
           <T size={14} w={600} c="#843916">
-            {late.length} overdue {late.length === 1 ? "refund" : "refunds"}
+            {lateCount} overdue {lateCount === 1 ? "refund" : "refunds"}
           </T>
           <T size={12} c="#98502d">
-            {cash(total(late))} past the expected date
+            {cash(lateAmount)} past the expected date
           </T>
         </View>
         <ChevronRight size={18} color="#ae501f" />
       </Pressable>
     ) : null;
   const list = (
-    <View style={card}>
+    <View style={{ gap: 10 }}>
       {page === "Home" && (
-        <View style={{ ...between, marginBottom: 8 }}>
+        <View style={{ ...between, marginBottom: 2 }}>
           <T size={18} w={700}>
             Recent refunds
           </T>
@@ -720,17 +722,48 @@ function Dashboard() {
         </View>
       )}
       {!filtered.length && (
-        <View style={{ paddingVertical: 26, gap: 10, alignItems: "center" }}>
-          <ReceiptText color={green} />
-          <T>
-            {records.length
-              ? "No matching refunds"
-              : "Add your first expected refund"}
+        <View
+          style={{
+            backgroundColor: "white",
+            borderRadius: 22,
+            paddingVertical: 26,
+            gap: 10,
+            alignItems: "center",
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: "#f0f2ea",
+              borderRadius: 25,
+              padding: 12,
+            }}
+          >
+            <ReceiptText color={green} />
+          </View>
+          <T w={700} size={17}>
+            {records.length ? "No matching refunds" : "No refunds yet"}
           </T>
+          <T c={gray} size={13}>
+            {records.length
+              ? "Try a different filter or time period."
+              : "Track a return from request to payment."}
+          </T>
+          {!records.length && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => open("Add refund")}
+              style={{ ...row, gap: 5, padding: 10 }}
+            >
+              <Plus size={16} color={green} />
+              <T c={green} w={700}>
+                Track your first refund
+              </T>
+            </Pressable>
+          )}
         </View>
       )}
-      {filtered.slice(0, page === "Home" ? 5 : undefined).map((r, i) => {
-        const s = status(r),
+      {filtered.slice(0, page === "Home" ? 5 : limit).map((r) => {
+        const s = status(r, today),
           [bg, fg] = tones[s];
         return (
           <Pressable
@@ -740,7 +773,10 @@ function Dashboard() {
               ...row,
               gap: 12,
               paddingVertical: 14,
-              borderTopWidth: i ? 1 : 0,
+              paddingHorizontal: 15,
+              borderRadius: 20,
+              backgroundColor: "white",
+              transform: [{ scale: pressed ? 0.97 : 1 }],
               borderColor: line,
               opacity: pressed ? 0.5 : 1,
             })}
@@ -775,9 +811,45 @@ function Dashboard() {
           </Pressable>
         );
       })}
+      {page === "Refunds" && filtered.length > limit && (
+        <Button
+          soft
+          label="Show more refunds"
+          on={() => setLimit((n) => n + 30)}
+        />
+      )}
     </View>
   );
-  const sessionButton = (
+  if (restoreFailed && !owner && loading)
+    return (
+      <Status
+        subject="account"
+        retry={() => {
+          setRestoreFailed(false);
+          retryRestore((n) => n + 1);
+        }}
+      />
+    );
+  if (loading) return <Status subject={owner ? "refunds" : "account"} />;
+  if (!publicDemo && !owner) return <AccountWelcome />;
+  if (failed)
+    return (
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+        <Status
+          retry={() => sync(user, owner)}
+          exit={() =>
+            run(async () => {
+              const { error } = await auth.signOut({ scope: "local" });
+              if (error) throw error;
+            })
+          }
+        />
+        {!!message && <Notice message={message} />}
+      </ScrollView>
+    );
+  const sessionButton = publicDemo ? (
+    <Button soft label="Try recovery" on={() => startRecovery("sample")} />
+  ) : (
     <Button
       label={user ? "Sign out" : "Sign in"}
       soft
@@ -825,16 +897,27 @@ function Dashboard() {
           maxWidth: 1200,
           padding: wide ? 36 : 17,
           gap: 18,
-          paddingBottom: 40,
+          paddingBottom: 28,
         }}
       >
+        {publicDemo && (
+          <T c={green} size={13}>
+            Public demo · Use fictional details only. Changes reset on reload.
+            Insights uses a separate sample.
+          </T>
+        )}
         {!wide && (
           <View style={between}>
             {brand}
+            {user && avatar}
             {!user && (
-              <Pressable onPress={() => open("Sign in")}>
+              <Pressable
+                onPress={() =>
+                  publicDemo ? startRecovery("sample") : open("Sign in")
+                }
+              >
                 <T c={green} w={600} size={13}>
-                  Demo · Sign in
+                  {publicDemo ? "Try recovery" : "Sign in"}
                 </T>
               </Pressable>
             )}
@@ -842,16 +925,22 @@ function Dashboard() {
         )}
         <View style={between}>
           <View style={{ ...row, gap: 10, flex: 1 }}>
-            {!wide && avatar}
-            <View style={{ flex: 1 }}>
-              <T w={700} size={wide ? 28 : 19}>
-                {page === "Home" ? "Hello, " + name : page}
-              </T>
-            </View>
+            <Text
+              adjustsFontSizeToFit
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                fontFamily: "Anton_400Regular",
+                fontSize: wide ? 44 : 30,
+                color: ink,
+              }}
+            >
+              {page === "Home" ? "YOUR REFUNDS" : page.toUpperCase()}
+            </Text>
           </View>
           <View style={{ ...row, gap: 12 }}>
             {page !== "Profile" &&
-              (page !== "Insights" || !owner) &&
+              (page !== "Insights" || (!owner && !publicDemo)) &&
               periodButton}
             <Pressable
               accessibilityLabel="Notification centre"
@@ -880,187 +969,197 @@ function Dashboard() {
         </View>
         {!modal && message && (
           <Pressable onPress={() => sync(user, owner)}>
-            <T c="#b14236">{message} Tap to reload.</T>
+            <Notice message={message + " Tap to reload."} />
           </Pressable>
         )}
-        {loading ? (
-          <ActivityIndicator color={green} />
-        ) : page === "Home" ? (
-          <View style={{ flexDirection: wide ? "row" : "column", gap: 18 }}>
-            <View style={{ flex: wide ? 1 : undefined, gap: 16 }}>
-              {hero}
-              {alert}
-              {actions}
+        <Rise key={page}>
+          {page === "Home" ? (
+            <View style={{ flexDirection: wide ? "row" : "column", gap: 18 }}>
+              <View style={{ flex: wide ? 1 : undefined, gap: 16 }}>
+                {hero}
+                {alert}
+                {actions}
+              </View>
+              <View style={{ flex: wide ? 1 : undefined }}>{list}</View>
             </View>
-            <View style={{ flex: wide ? 1 : undefined }}>{list}</View>
-          </View>
-        ) : page === "Refunds" ? (
-          <>
-            {actions}
-            <TextInput
-              style={{ ...input, backgroundColor: "white" }}
-              value={query}
-              onChangeText={search}
-              placeholder="Search merchant or reference"
-              placeholderTextColor={gray}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {["All", ...Object.keys(tones)].map((s) => (
-                <Pressable
-                  key={s}
-                  onPress={() => setFilter(s)}
-                  style={{
-                    backgroundColor: filter === s ? green : "white",
-                    borderRadius: 24,
-                    padding: 11,
-                  }}
-                >
-                  <T size={13} c={filter === s ? "white" : gray}>
-                    {s}
-                  </T>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {list}
-          </>
-        ) : page === "Insights" && owner ? (
-          <Insights key={owner} records={records} detail={detail} />
-        ) : page === "Insights" ? (
-          <>
-            {hero}
-            <View style={{ ...card, gap: 16 }}>
-              <T size={18} w={700}>
-                Outstanding by merchant
-              </T>
-              {Array.from(
-                new Set(visible.filter(remaining).map((r) => r.merchant)),
-              ).map((m) => {
-                const amount = total(visible.filter((r) => r.merchant === m));
-                return (
-                  <View key={m} style={{ gap: 8 }}>
-                    <View style={between}>
-                      <T>{m}</T>
-                      <T w={600}>{cash(amount)}</T>
-                    </View>
-                    <View
-                      style={{
-                        height: 7,
-                        borderRadius: 8,
-                        backgroundColor: mint,
-                      }}
-                    >
+          ) : page === "Refunds" ? (
+            <>
+              {actions}
+              <TextInput
+                style={{ ...input, borderRadius: 30, backgroundColor: "white" }}
+                value={query}
+                onChangeText={(text) => {
+                  search(text);
+                  setLimit(30);
+                }}
+                placeholder="Search merchant or reference"
+                placeholderTextColor={gray}
+              />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6 }}
+              >
+                {["All", ...Object.keys(tones)].map((s) => (
+                  <Pressable
+                    key={s}
+                    onPress={() => {
+                      setFilter(s);
+                      setLimit(30);
+                    }}
+                    style={{
+                      backgroundColor: filter === s ? "#b5fa66" : "white",
+                      borderRadius: 24,
+                      padding: 11,
+                    }}
+                  >
+                    <T size={13} c={filter === s ? ink : gray}>
+                      {s}
+                    </T>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              {list}
+            </>
+          ) : page === "Insights" && (owner || publicDemo) ? (
+            <Insights key={owner} records={records} detail={detail} />
+          ) : page === "Insights" ? (
+            <>
+              {hero}
+              <View style={{ ...card, gap: 16 }}>
+                <T size={18} w={700}>
+                  Outstanding by merchant
+                </T>
+                {Array.from(merchants, ([m, amount]) => {
+                  return (
+                    <View key={m} style={{ gap: 8 }}>
+                      <View style={between}>
+                        <T>{m}</T>
+                        <T w={600}>{cash(amount)}</T>
+                      </View>
                       <View
                         style={{
                           height: 7,
                           borderRadius: 8,
-                          backgroundColor: green,
-                          width: ((100 * amount) / total(visible) +
-                            "%") as `${number}%`,
+                          backgroundColor: mint,
                         }}
-                      />
+                      >
+                        <View
+                          style={{
+                            height: 7,
+                            borderRadius: 8,
+                            backgroundColor: green,
+                            width: ((100 * amount) / outstanding +
+                              "%") as `${number}%`,
+                          }}
+                        />
+                      </View>
                     </View>
-                  </View>
-                );
-              })}
-              {!total(visible) && <T>All caught up.</T>}
-            </View>
-          </>
-        ) : (
-          <View style={{ ...card, gap: 18 }}>
-            {avatar}
-            <T size={21} w={700}>
-              {name}
-            </T>
-            <T c={gray}>
-              {user ||
-                "Demo mode · Changes last until you reload. Use fictional data only."}
-            </T>
-            <View style={{ gap: 9 }}>
-              <T w={600}>App font</T>
-              <View style={{ ...row, gap: 8 }}>
-                {[true, false].map((hand) => (
-                  <Pressable
-                    key={String(hand)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: handwritten === hand }}
-                    onPress={() => choose(hand)}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      paddingVertical: 12,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: handwritten === hand ? green : line,
-                      backgroundColor: handwritten === hand ? mint : "white",
-                    }}
-                  >
-                    <Text
+                  );
+                })}
+                {!outstanding && <T>All caught up.</T>}
+              </View>
+            </>
+          ) : (
+            <View style={{ ...card, gap: 18 }}>
+              {avatar}
+              <T size={21} w={700}>
+                {name}
+              </T>
+              <T c={gray}>
+                {user ||
+                  "Demo mode · Changes last until you reload. Use fictional data only."}
+              </T>
+              <View style={{ gap: 9 }}>
+                <T w={600}>App font</T>
+                <View style={{ ...row, gap: 8 }}>
+                  {[true, false].map((hand) => (
+                    <Pressable
+                      key={String(hand)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: handwritten === hand }}
+                      onPress={() => choose(hand)}
                       style={{
-                        fontFamily: hand
-                          ? "PlaypenSans_500Medium"
-                          : "Inter_500Medium",
-                        fontSize: 15,
-                        color: handwritten === hand ? green : ink,
+                        flex: 1,
+                        alignItems: "center",
+                        paddingVertical: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: handwritten === hand ? green : line,
+                        backgroundColor: handwritten === hand ? mint : "white",
                       }}
                     >
-                      {hand ? "Playpen Sans" : "Inter"}
-                    </Text>
-                  </Pressable>
-                ))}
+                      <Text
+                        style={{
+                          fontFamily: hand
+                            ? "PlaypenSans_500Medium"
+                            : "Inter_500Medium",
+                          fontSize: 15,
+                          color: handwritten === hand ? green : ink,
+                        }}
+                      >
+                        {hand ? "Playpen Sans" : "Inter"}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
+              {user && (
+                <Button
+                  soft
+                  label="Gmail discovery"
+                  on={() => open("Gmail discovery")}
+                />
+              )}
+              {user && (
+                <Button
+                  label="Edit profile"
+                  on={() => open("Edit profile", { name })}
+                />
+              )}
+              {user && (
+                <Button
+                  soft
+                  label="Change password"
+                  on={() => open("Change password")}
+                />
+              )}
+              {sessionButton}
             </View>
-            {user && (
-              <Button
-                soft
-                label="Gmail discovery"
-                on={() => open("Gmail discovery")}
-              />
-            )}
-            {user && (
-              <Button
-                label="Edit profile"
-                on={() => open("Edit profile", { name })}
-              />
-            )}
-            {user && (
-              <Button
-                soft
-                label="Change password"
-                on={() => open("Change password")}
-              />
-            )}
-            {sessionButton}
-          </View>
-        )}
+          )}
+        </Rise>
       </ScrollView>
       {!wide && (
         <View
           style={{
             ...between,
-            backgroundColor: "white",
-            paddingHorizontal: 18,
-            paddingVertical: 9,
-            borderTopWidth: 1,
-            borderColor: line,
+            backgroundColor: "#18171c",
+            padding: 7,
+            marginHorizontal: 12,
+            marginBottom: 8,
+            borderRadius: 34,
+            boxShadow: "0 8px 22px #11111122",
           }}
         >
           {pages.slice(0, 2).map(nav)}
           <Pressable
             accessibilityLabel="Add refund"
             onPress={() => open("Add refund")}
-            style={{ backgroundColor: green, borderRadius: 16, padding: 12 }}
+            style={({ pressed }) => ({
+              backgroundColor: "#fe9e29",
+              borderRadius: 28,
+              padding: 11,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+            })}
           >
-            <Plus color="white" />
+            <Plus color={ink} />
           </Pressable>
           {pages.slice(2).map((p, i) => nav(p, i + 2))}
         </View>
       )}
       <Modal
         transparent
+        animationType="fade"
         visible={!!modal}
         onRequestClose={() => {
           if (!busy) show("");
@@ -1069,7 +1168,7 @@ function Dashboard() {
         <View
           style={{
             flex: 1,
-            backgroundColor: "#112e2866",
+            backgroundColor: "#15141988",
             justifyContent: "center",
             padding: 16,
           }}
@@ -1119,7 +1218,11 @@ function Dashboard() {
                     Deadline reminders
                   </T>
                   {!owner ? (
-                    <T>Sign in to enable reminders for your refunds.</T>
+                    <T>
+                      {publicDemo
+                        ? "Reminders are off in the demo."
+                        : "Sign in to enable reminders for your refunds."}
+                    </T>
                   ) : !alerts.native ? (
                     <T>Open the mobile app to schedule device alerts.</T>
                   ) : (
@@ -1150,18 +1253,10 @@ function Dashboard() {
                         disabled={busy || loading || failed}
                         on={() => run(alerts.toggle)}
                       />
-                      {!!message && <T c="#ab402f">{message}</T>}
+                      {!!message && <Notice message={message} />}
                     </>
                   )}
                 </View>
-                {user && (
-                  <Button
-                    label="Try a sample recovery"
-                    soft
-                    disabled={busy}
-                    on={() => startRecovery("sample")}
-                  />
-                )}
                 <Inbox records={records} detail={detail} />
               </>
             )}
@@ -1226,7 +1321,9 @@ function Dashboard() {
                     />
                   ) : (
                     <T c={gray}>
-                      Sign in to extract details from a screenshot or message.
+                      {publicDemo
+                        ? "Enter a fictional refund."
+                        : "Sign in to extract details from a screenshot or message."}
                     </T>
                   )
                 ) : (
@@ -1501,6 +1598,7 @@ function Dashboard() {
             )}
             {modal === "Gmail discovery" && (
               <GmailReview
+                manual={() => open("Read refund")}
                 records={records}
                 busy={busy}
                 run={run}
@@ -1565,7 +1663,7 @@ function Dashboard() {
             {modal === "Bank statement" && (
               <StatementReview
                 records={records}
-                demo={!user}
+                demo={publicDemo}
                 busy={busy}
                 run={run}
                 change={changeCredit}
@@ -1644,9 +1742,9 @@ function Dashboard() {
               />
             )}
             {!!message && modal !== "Notifications" && (
-              <T c="#ab402f">{message}</T>
+              <Notice message={message} />
             )}
-            {busy && <ActivityIndicator color={green} />}
+            {busy && <Progress />}
           </ScrollView>
         </View>
       </Modal>
@@ -1723,8 +1821,8 @@ function StatementReview({
       <>
         <T w={700}>{document.name}</T>
         <T c={gray}>
-          Preview sends this PDF and its optional password to the RefundRadar
-          server for in-memory parsing. No statement is sent to Gemini.
+          Preview sends this PDF and its optional password to the Backsy server
+          for in-memory parsing. No statement is sent to Gemini.
         </T>
         <TextInput
           accessibilityLabel="PDF password"
@@ -1799,24 +1897,12 @@ function StatementReview({
             disabled={busy}
             on={() => run(async () => selectPDF(await pickStatementPDF()))}
           />
-          <Button
-            soft
-            label={busy ? "Loading…" : "Try sample PDF"}
-            disabled={busy}
-            on={() =>
-              run(async () => {
-                const sample = await request("/statements/sample");
-                setReport(sample);
-                move(0);
-              })
-            }
-          />
           <T w={700} size={16}>
             CSV statement
           </T>
         </>
       )}
-      {!report && demo && (
+      {!report && demo && !publicDemo && (
         <T c={green}>Sign in for PDF statements and intelligent matching.</T>
       )}
       {!report && (
@@ -1909,7 +1995,7 @@ function StatementReview({
           )}
           {report.semantic === false && (
             <T c={gray}>
-              Local model unavailable. Using reference and merchant rules.
+              Matching model unavailable. Using reference and merchant rules.
             </T>
           )}
           {suggested.some((e) => e !== entry) && (
@@ -1972,7 +2058,7 @@ function StatementReview({
             ) : (
               <>
                 <T c={green} w={700}>
-                  Linked to {owner.merchant} · {cash(remaining(owner))}{" "}
+                  Linked to {owner.merchant} · {cash(remaining(owner))}
                   outstanding
                 </T>
                 <Button
@@ -1997,8 +2083,8 @@ function StatementReview({
       {!demo && report && entry && !entry.matches && !owner && (
         <>
           <T c={gray} size={12}>
-            Optional matching sends just this credit to the RefundRadar server
-            for local vector search.
+            Optional matching sends just this credit to the Backsy server for
+            vector search on the server.
           </T>
           <Button
             soft
@@ -2031,7 +2117,7 @@ function StatementReview({
             move(0);
           }}
         />
-      ) : (
+      ) : publicDemo ? null : (
         <Button
           soft={!demo}
           disabled={busy}
@@ -2187,11 +2273,11 @@ function ReadRefund({
         </>
       )}
       <T size={12} c={gray}>
-        Use local extraction for personal refunds. Gemini sends your message or
-        image to Google. Use only synthetic examples with the free tier.
+        Backsy’s server reads your upload. Gemini sends your message or image to
+        Google. Use only synthetic examples with the free tier.
       </T>
       <Button
-        label={busy ? "Reading…" : "Extract locally"}
+        label={busy ? "Reading…" : "Read without Gemini"}
         disabled={busy || (!photo && !text.trim())}
         on={() => extract(false)}
       />
@@ -2307,6 +2393,7 @@ type MailReport = {
 };
 
 function GmailReview({
+  manual,
   records,
   busy,
   run,
@@ -2316,6 +2403,7 @@ function GmailReview({
   records: Refund[];
   busy: boolean;
   run: (task: () => Promise<void>) => void;
+  manual: () => void;
   approved: (id: string) => Promise<void>;
   review: (item: MailItem) => void;
 }) {
@@ -2377,16 +2465,32 @@ function GmailReview({
       }
     });
   }
+  const fallback = (
+    <View style={{ gap: 10 }}>
+      <T w={700}>Use a single email</T>
+      <T c={gray}>
+        Paste a refund notice or choose a screenshot. No Gmail connection
+        needed.
+      </T>
+      <Button
+        soft
+        disabled={busy}
+        label="Read email or screenshot"
+        on={manual}
+      />
+    </View>
+  );
   if (!report)
     return (
       <>
+        {fallback}
         {problem ? (
           <>
             <T>{problem}</T>
             <Button label="Retry" on={refresh} />
           </>
         ) : (
-          <ActivityIndicator />
+          <Progress label="Connecting…" />
         )}
       </>
     );
@@ -2401,21 +2505,26 @@ function GmailReview({
           possible bank credits.
         </T>
         <T c={gray}>
-          Google grants read access across the mailbox. RefundRadar searches
-          matching mail only. Your Mac processes the messages without Gemini.
-          The server stores encrypted review details and access credentials,
-          with no email bodies.
+          Google grants read access across the mailbox. Backsy searches matching
+          mail only. Backsy’s server processes matching mail without Gemini. The
+          server stores encrypted review details and access credentials, with no
+          email bodies.
         </T>
         <T c={gray}>
-          Review each suggestion before saving. RefundRadar cannot send, change
-          or delete your emails.
+          Review each suggestion before saving. Backsy cannot send, change or
+          delete your emails.
         </T>
+        {fallback}
         {!report.configured ? (
-          <T>Google OAuth is not configured on the API server.</T>
+          <T>
+            Inbox sync is unavailable. You can still import individual emails.
+          </T>
         ) : (
           <Button
             disabled={busy}
-            label={pending ? "Restart Google sign-in" : "Connect Gmail"}
+            label={
+              pending ? "Restart Google sign-in" : "Connect Gmail · Test users"
+            }
             on={() =>
               run(async () => {
                 const tab =
@@ -2477,8 +2586,8 @@ function GmailReview({
           results? Your saved refunds and emails will stay intact.
         </T>
         <T c={gray}>
-          To revoke Google’s grant as well, remove RefundRadar in your Google
-          Account connections.
+          To revoke Google’s grant as well, remove RefundRadar (the original
+          OAuth name) in your Google Account connections.
         </T>
         <Button
           disabled={busy}
@@ -2560,7 +2669,7 @@ function GmailReview({
           be missed.
         </T>
       )}
-      <SampleMatch />
+
       {items.length > 0 && (
         <T c={gray}>
           Verify credits against your bank before confirming. Scores rank the
@@ -2912,85 +3021,6 @@ function CreditGroup({
   );
 }
 
-function SampleMatch() {
-  const [stage, setStage] = useState<"closed" | "preview" | "saved">("closed");
-  const [ids, setIds] = useState<string[]>([]);
-  if (stage === "closed")
-    return (
-      <Button
-        soft
-        label="Try a sample split refund"
-        on={() => setStage("preview")}
-      />
-    );
-  const target: Refund = {
-    id: "example",
-    reference: "DEMO-402",
-    merchant: "Amazon",
-    created_at: day(-6),
-    initiated_on: day(-6),
-    expected_by: day(1),
-    expected_paise: 249900,
-    received_paise: 0,
-    milestones: { "Payment successful": day(-10), "Return requested": day(-8) },
-  };
-  const rows = ["1000", "1499"].map((amount, n) => ({
-    item: {
-      id: String(n),
-      kind: "credit" as const,
-      date: day(n * 3 - 4),
-      reference: "SAMPLE-0" + n,
-      merchant: "Amazon",
-      sender: "bank.example",
-      amount,
-      due: "",
-      start: "",
-      status: "",
-      timeline: "",
-    },
-    match: { id: target.id, reason: "Merchant", strong: true, score: 83 },
-  }));
-  const credits = rows
-    .filter((x) => ids.includes(x.item.id))
-    .map(({ item }) => ({
-      amount_paise: paise(item.amount),
-      bank_reference: item.reference,
-      posted_on: item.date,
-      source: "Sample",
-    }));
-  return (
-    <View style={{ gap: 10 }}>
-      <T c={green} w={700}>
-        Sample only · nothing is saved
-      </T>
-      {stage === "preview" ? (
-        <CreditGroup
-          target={target}
-          rows={rows}
-          busy={false}
-          approve={(picked) => {
-            setIds(picked);
-            setStage("saved");
-          }}
-        />
-      ) : (
-        <Lifecycle
-          r={{
-            ...target,
-            credits,
-            received_paise: credits.reduce((s, c) => s + c.amount_paise, 0),
-          }}
-          canSearch={false}
-          busy={false}
-          run={() => {}}
-          update={() => {}}
-        />
-      )}
-      <Button soft label="Close sample" on={() => setStage("closed")} />
-    </View>
-  );
-}
-
 function FollowUp({
   id,
   packet: p,
@@ -3091,27 +3121,31 @@ function FollowUp({
         editable={!busy}
         onChangeText={setAsk}
       />
-      <T size={12} c={gray}>
-        Optional AI rewrite shares only the refund stage and delay category with
-        Gemini. Your text and transaction details stay local.
-      </T>
-      <Button
-        soft
-        disabled={busy}
-        label="Suggest wording with Gemini"
-        on={() =>
-          run(async () => {
-            setNotice("");
-            setAI("");
-            const result = await followupAction(id, p, "rewrite");
-            if (result.ask) setAI(result.ask);
-            else
-              setNotice(
-                "Gemini could not provide a usable suggestion. Your draft is unchanged.",
-              );
-          })
-        }
-      />
+      {!publicDemo && (
+        <>
+          <T size={12} c={gray}>
+            Optional AI rewrite shares only the refund stage and delay category
+            with Gemini. Your text and transaction details stay local.
+          </T>
+          <Button
+            soft
+            disabled={busy}
+            label="Suggest wording with Gemini"
+            on={() =>
+              run(async () => {
+                setNotice("");
+                setAI("");
+                const result = await followupAction(id, p, "rewrite");
+                if (result.ask) setAI(result.ask);
+                else
+                  setNotice(
+                    "Gemini could not provide a usable suggestion. Your draft is unchanged.",
+                  );
+              })
+            }
+          />
+        </>
+      )}
       {ai !== "" && (
         <View style={{ ...card, padding: 14, gap: 10 }}>
           <T w={700}>Suggested request</T>
@@ -3186,5 +3220,79 @@ function FollowUp({
         on={back}
       />
     </>
+  );
+}
+
+function AccountWelcome() {
+  useEffect(() => {
+    warmServer();
+  }, []);
+  const [title, setTitle] = useState("Sign in");
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "center",
+          padding: 22,
+        }}
+      >
+        <View
+          style={{ alignSelf: "center", width: "100%", maxWidth: 440, gap: 22 }}
+        >
+          <View style={{ ...row, gap: 9 }}>
+            <Image
+              source={require("./assets/logo.png")}
+              resizeMode="contain"
+              style={{ width: 42, height: 38 }}
+            />
+            <T size={26} w={700}>
+              Backsy
+            </T>
+          </View>
+          <View
+            style={{
+              backgroundColor: "#b5fa66",
+              borderRadius: 28,
+              padding: 22,
+              overflow: "hidden",
+            }}
+          >
+            <View
+              style={{
+                position: "absolute",
+                right: -91,
+                bottom: -76,
+                width: 210,
+                height: 210,
+                borderRadius: 105,
+                borderWidth: 38,
+                borderColor: "#fe9e29",
+              }}
+            />
+            <Text
+              style={{
+                fontFamily: "Anton_400Regular",
+                fontSize: 39,
+                lineHeight: 47,
+                color: ink,
+              }}
+            >
+              {"YOUR REFUNDS.\nONE PLACE."}
+            </Text>
+          </View>
+          <View style={{ gap: 10 }}>
+            <T size={24} w={700}>
+              {title}
+            </T>
+            <Access initial="Sign in" onTitle={setTitle} />
+          </View>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

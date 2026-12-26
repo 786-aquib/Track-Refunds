@@ -1,4 +1,4 @@
-# RefundRadar backend
+# Backsy backend
 
 Run from the project root with Docker Desktop and uv. For a fresh checkout,
 copy .env.example to .env and set POSTGRES_PASSWORD to a random value.
@@ -52,7 +52,20 @@ Run the rollback-only integration check after migration:
 
 In mobile/, copy .env.example to .env.local and enter the Supabase URL
 and public publishable key. Never use a service role key in the app.
-For physical devices, set EXPO_PUBLIC_API_URL to a reachable API ending in /api/v1.
+iOS and Android default to https://refundradar-api-utjy.onrender.com/api/v1.
+Web development defaults to the local API. Cloud and local ledgers are separate.
+To override the endpoint, set EXPO_PUBLIC_API_URL in mobile/.env.local to an HTTPS
+URL ending in /api/v1 and restart Expo with a clean cache. For local development
+use http://127.0.0.1:8000/api/v1 on iOS Simulator or on Android after
+`adb reverse tcp:8000 tcp:8000`. Never enter real data in a demo session.
+
+For both simulators, start Metro from mobile/ with
+`npx expo start --localhost --port 8084 --clear`. Open Expo Go on iOS with
+`xcrun simctl openurl booted exp://127.0.0.1:8084`. On Android use
+`adb reverse tcp:8084 tcp:8084` followed by
+`adb shell am start -a android.intent.action.VIEW -d exp://127.0.0.1:8084 host.exp.exponent`.
+Sign in with the same Supabase account on both devices. Refresh the other device
+after recording a change. Cloud access requires an internet connection.
 
 Run `npm ci --legacy-peer-deps` and `npm run web` in mobile/.
 The local web origin is http://localhost:8081. Demo changes reset on reload.
@@ -85,7 +98,7 @@ CSV parsing happens on the device. The optional Find similar merchants button se
 
 Sign in and choose Add refund → Read screenshot or message. Paste a single INR refund notice or choose a JPEG/PNG from Files (4 MB, 16 MP maximum). Review and edit before saving. Status, category and relative timelines are preview hints only. Received funds require separate confirmation.
 
-Run uv sync in backend after updating dependencies. Local mode uses the backend with Apple Vision on macOS for screenshots and pattern matching for text. On other platforms local mode supports text only. Gemini mode sends the selected content to Google. Use synthetic examples only on the free tier. The default model is gemini-3.1-flash-lite (override with GEMINI_MODEL). Set GOOGLE_API_KEY in the root .env and restart the API. Never include it in Expo. LangGraph tracing is disabled for extraction.
+Run uv sync in backend after updating dependencies. Both mobile platforms use the same API. Docker includes Tesseract with English data for free OCR. For direct development install the tesseract executable and English language data on PATH. Apple Vision is an optional fallback. Manual text works without either reader. A failed OCR attempt never forwards the upload to Google. Gemini mode sends the selected content to Google. Use synthetic examples only on the free tier. The default model is gemini-3.1-flash-lite (override with GEMINI_MODEL). Set GOOGLE_API_KEY in the root .env and restart the API. Never include it in Expo. LangGraph tracing is disabled for extraction.
 
 ### Deadlines and notifications
 
@@ -118,7 +131,11 @@ This seeds a versioned collection of public merchant aliases using deterministic
 
 For a US Langfuse project set LANGFUSE_BASE_URL=https://us.cloud.langfuse.com and use a project Application key. Keep all service keys in the ignored server .env. Only reconciliation metrics are instrumented.
 
-### Local Gmail discovery
+### Gmail discovery
+
+Set GMAIL_ORIGIN to the public HTTPS API origin without a trailing slash. Register that origin plus /api/v1/gmail/callback in the Google OAuth web client. Use a separate persistent Fernet key per deployment. Never copy local mailbox tokens into production. Testing mode requires an allowlisted Google account. Anyone signed into Backsy can import a single pasted notice or screenshot without authorizing Gmail. Background scans only run while the server is awake.
+
+### Development setup
 
 Run the migrations through 006_gmail. Configure a Google web OAuth client with Gmail API enabled, a testing audience and the gmail.readonly scope. Register `http://127.0.0.1:8000/api/v1/gmail/callback`. Set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and a stable Fernet GMAIL_ENCRYPTION_KEY in the private backend environment. Run uvicorn with --no-access-log. Loopback works in the iOS simulator on the API host.
 
@@ -138,17 +155,17 @@ Sign in and open an overdue refund with an outstanding balance → Draft refund 
 
 The optional Gemini suggestion receives only a generic partial/unconfirmed and recent/week-plus scenario. Inspect the suggested request before replacing your text. Sharing checks the saved ledger again. The separate PDF contains the merchant, order reference, totals, recorded timeline and masked credit references. It excludes message bodies and draft edits. Use Save to Files on iOS or download on web. The PDF summarizes user records and does not prove nonpayment.
 
-### Insights and Ask RefundRadar
+### Insights and Ask Backsy
 
 Sign in, open Insights and switch between personal records and fictional sample data. Tap any month to compare additions by tracking date and net dated credits, including manual adjustments. Totals include undated confirmations. Monthly receipts exclude them. All dates use India time. Merchant names are grouped by case and whitespace. An on-time score requires three measured outcomes. Settled cases use the last dated confirmation against the deadline, including manual entries. Open overdue cases count as late. Other cases with unknown outcomes are excluded.
 
 The arrival window uses the middle 50% of historical days to full confirmation, rounded outward, on at least five dated completions with that merchant. Delay risk is based on the share of durations exceeding the current promised interval (moderate from 20%, high from 50%). These are personal historical estimates. Confirmation dates can differ from bank posting dates.
 
-Ask RefundRadar supports balances, delayed refunds, monthly receipts, merchant comparisons, historical completion times, estimates and lists by expected amount. The read-only LangGraph workflow uses local rules by default. With Gemini enabled, the question text goes to Gemini for intent classification only. The server computes answers from a fixed owner-scoped query. No model-generated SQL, chat storage or ledger changes. Follow-ups can carry merchant, month and intent. Chat resets on close. Sample mode reads fictional data only.
+Ask Backsy supports balances, delayed refunds, monthly receipts, merchant comparisons, historical completion times, estimates and lists by expected amount. The read-only LangGraph workflow uses local rules by default. With Gemini enabled, the question text goes to Gemini for intent classification only. The server computes answers from a fixed owner-scoped query. No model-generated SQL, chat storage or ledger changes. Follow-ups can carry merchant, month and intent. Chat resets on close. Sample mode reads fictional data only.
 
-### Phase 5 · Ask RefundRadar agent
+### Phase 5 · Ask Backsy agent
 
-Insights → Try sample data → Ask RefundRadar → Gemini agent. The default local mode still works without an API key. In agent mode POST /api/v1/insights/agent reads one authenticated snapshot or the fictional sample. Gemini receives the question, up to five previous agent questions and availability labels for tool results. Avoid entering sensitive information. Clearing chat, closing the chat or switching modes clears agent question memory. No server chat database is used. When a question refers to “that one”, the first previous result can be selected locally from the same owner's snapshot.
+Insights → Try sample data → Ask Backsy → Gemini agent. The default local mode still works without an API key. In agent mode POST /api/v1/insights/agent reads one authenticated snapshot or the fictional sample. Gemini receives the question, up to five previous agent questions and availability labels for tool results. Avoid entering sensitive information. Clearing chat, closing the chat or switching modes clears agent question memory. No server chat database is used. When a question refers to “that one”, the first previous result can be selected locally from the same owner's snapshot.
 
 LangGraph allows at most three tool rounds and six read-only calls. get_refunds, compare_merchants, analyze_refund_trends, predict_refund_arrival, prioritize_overdue_refunds and generate_recovery_plan operate on the snapshot. Months include the current calendar month unless previous month is selected. Comparisons use tracking dates and current balances. Trends use posting dates and manual adjustment dates. Forecasts use the merchant’s historical completions. Recovery plans are suggestions only.
 

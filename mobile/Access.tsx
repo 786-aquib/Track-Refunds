@@ -1,12 +1,13 @@
+import { Progress, Notice } from "./Status";
 import { useTypography } from "./Typography";
 import React, { useState, useEffect } from "react";
 import {
   View,
+  Platform,
   TextInput,
   Pressable,
   Image,
   Text,
-  ActivityIndicator,
   ScrollView,
 } from "react-native";
 import { Eye, EyeOff } from "lucide-react-native";
@@ -21,8 +22,8 @@ export const modes = [
   "Reset password",
 ] as const;
 type Mode = (typeof modes)[number];
-const green = "#08785a",
-  ink = "#162f29";
+const green = "#3b710f",
+  ink = "#161712";
 
 function PasswordField({
   label,
@@ -46,8 +47,8 @@ function PasswordField({
           flexDirection: "row",
           alignItems: "center",
           borderWidth: 1,
-          borderColor: "#cbdad4",
-          borderRadius: 12,
+          borderColor: "#dbdfd6",
+          borderRadius: 22,
         }}
       >
         <TextInput
@@ -60,7 +61,7 @@ function PasswordField({
           value={value}
           onChangeText={change}
           placeholder={login ? "Your password" : "At least 8 characters"}
-          placeholderTextColor="#72847e"
+          placeholderTextColor="#696e62"
         />
         <Pressable
           accessibilityRole="button"
@@ -129,14 +130,14 @@ export function Access({
     wait(true);
     try {
       if (forgot) {
+        if (!recoveryUrl.startsWith("https://") && Platform.OS !== "web")
+          return fail("Password reset is unavailable in this beta.");
         const result = await auth.resetPasswordForEmail(address, {
           redirectTo: recoveryUrl,
         });
         if (result.error) throw result.error;
         switchTo("Sign in");
-        notify(
-          "If this email is registered, a reset link is on its way. Open it on your Mac while the local reset page is running.",
-        );
+        notify("If this email is registered, a reset link is on its way.");
       } else if (changing) {
         const client = mode === "Reset password" ? await recovery : auth;
         if (!client) {
@@ -153,7 +154,7 @@ export function Access({
         notify(
           "Password updated. " +
             (mode === "Reset password"
-              ? "Return to RefundRadar and sign in with your new password."
+              ? "Return to Backsy and sign in with your new password."
               : "You can close this window."),
         );
       } else {
@@ -186,7 +187,17 @@ export function Access({
       </Pressable>
     );
   }
-  if (valid === null) return <ActivityIndicator color={green} />;
+  if (forgot && Platform.OS !== "web" && !recoveryUrl.startsWith("https://"))
+    return (
+      <View style={{ gap: 16 }}>
+        <Text style={{ fontFamily, color: ink, lineHeight: 22 }}>
+          Password reset isn’t available in this beta. If you’re signed in on
+          another device, you can change your password in Profile.
+        </Text>
+        {link("Sign in", "Back to sign in")}
+      </View>
+    );
+  if (valid === null) return <Progress label="Checking link…" />;
   if (!valid)
     return (
       <Text style={{ fontFamily, color: ink, lineHeight: 22 }}>
@@ -196,14 +207,14 @@ export function Access({
     );
   return (
     <View style={{ gap: 16 }}>
-      <Text style={{ fontFamily, color: "#577069", lineHeight: 21 }}>
+      <Text style={{ fontFamily, color: "#54584e", lineHeight: 21 }}>
         {forgot
-          ? "Enter the email you registered with. Open the reset link on this Mac."
+          ? "Enter the email you registered with. We’ll send you a reset link."
           : changing
             ? "Choose a unique password you haven’t used elsewhere."
             : login
               ? "Use your registered email, including any dots."
-              : "Create a personal ledger separate from the demo."}
+              : "Save your refunds and access them across devices."}
       </Text>
       {!changing && (
         <View style={{ gap: 7 }}>
@@ -220,11 +231,11 @@ export function Access({
               color: ink,
               padding: 14,
               borderWidth: 1,
-              borderColor: "#cbdad4",
-              borderRadius: 12,
+              borderColor: "#dbdfd6",
+              borderRadius: 22,
             }}
             placeholder="you@example.com"
-            placeholderTextColor="#72847e"
+            placeholderTextColor="#696e62"
             value={email}
             onChangeText={setEmail}
           />
@@ -248,14 +259,7 @@ export function Access({
         />
       )}
       {login && link("Forgot password", "Forgot password?")}
-      {!!error && (
-        <Text
-          accessibilityRole="alert"
-          style={{ fontFamily, color: "#ac392e", lineHeight: 20 }}
-        >
-          {error}
-        </Text>
-      )}
+      {!!error && <Notice message={error} />}
       {!!notice && (
         <Text style={{ fontFamily, color: green, lineHeight: 21 }}>
           {notice}
@@ -268,14 +272,22 @@ export function Access({
         style={{
           padding: 15,
           alignItems: "center",
-          backgroundColor: green,
-          borderRadius: 12,
+          backgroundColor: "#b5fa66",
+          borderRadius: 22,
         }}
       >
         {busy ? (
-          <ActivityIndicator color="white" />
+          <Progress
+            label={
+              login
+                ? "Signing in…"
+                : mode === "Create account"
+                  ? "Creating account…"
+                  : "Updating…"
+            }
+          />
         ) : (
-          <Text style={{ color: "white", fontFamily: fonts[600] }}>
+          <Text style={{ color: ink, fontFamily: fonts[600] }}>
             {forgot ? "Send reset link" : changing ? "Update password" : mode}
           </Text>
         )}
@@ -310,11 +322,12 @@ export function RecoveryScreen() {
         }}
       >
         <Image
-          source={require("./assets/icon.png")}
-          style={{ width: 50, height: 50, borderRadius: 14 }}
+          source={require("./assets/logo.png")}
+          resizeMode="contain"
+          style={{ width: 50, height: 50 }}
         />
         <Text style={{ color: ink, fontFamily: fonts[700], fontSize: 23 }}>
-          Reset your RefundRadar password
+          Reset your Backsy password
         </Text>
         <Access initial="Reset password" />
       </View>

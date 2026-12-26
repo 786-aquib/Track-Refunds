@@ -1,3 +1,4 @@
+import { publicDemo } from "./data";
 import { Platform } from "react-native";
 import { createClient } from "@supabase/supabase-js";
 
@@ -26,13 +27,14 @@ export function authMessage(error: unknown) {
     case "session_not_found":
       return "Sign in again or request a new reset link.";
   }
-  if (error instanceof Error && /network|fetch|offline/i.test(error.message))
+  if (error instanceof Error && /network|fetch|offline|timed out/i.test(error.message))
     return "Unable to connect. Check your internet connection and try again.";
   return "We couldn’t complete that request. Please try again.";
 }
 
 // A recovery link must never replace a normal browser session.
 function readRecovery() {
+  if (publicDemo) return null;
   if (Platform.OS !== "web" || typeof window === "undefined") return null;
   const params = new URLSearchParams(window.location.hash.slice(1));
   if (params.get("type") !== "recovery" && !params.has("error")) return null;
