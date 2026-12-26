@@ -1,0 +1,10 @@
+**
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/alembic.ini
+!backend/app/*.py
+!backend/migrations/versions/*.py
+!backend/migrations/*.py
+!backend/examples/sample-statement.pdf
+!.local/minilm/model.onnx
+!.local/minilm/tokenizer.json

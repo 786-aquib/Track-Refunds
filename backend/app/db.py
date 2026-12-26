@@ -48,3 +48,13 @@ engine = create_engine(
     poolclass=NullPool,
     connect_args={"connect_timeout": 5, "prepare_threshold": None},
 )
+
+if settings.database_url and engine.url.username and engine.url.username.split(".")[0] == "refundradar_api":
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def private_schema(connection, _):
+        # Session pooler only. Never fall back to tables in public.
+        with connection.cursor() as cursor:
+            cursor.execute("SET search_path TO refundradar, extensions")
+        connection.commit()
