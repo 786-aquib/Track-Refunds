@@ -120,7 +120,7 @@ def approve(body: Approval, owner: ledger.Owner, response: Response):
             text("SELECT report FROM gmail_links WHERE user_id=:u FOR UPDATE"),
             dict(u=owner),
         )
-        items = {i["id"]: i for i in gmail.read(data)["items"]} if data else {}
+        items = {i["id"]: i for i in gmail.recent(gmail.read(data))["items"]} if data else {}
         if not chosen <= items.keys():
             raise HTTPException(409, stale)
         if body.new:
