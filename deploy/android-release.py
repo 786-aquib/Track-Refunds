@@ -9,7 +9,7 @@ signing = Path(".local/android/signing")
 tools = sdk / "build-tools/37.0.0"
 artifacts = Path(".local/release")
 artifacts.mkdir(exist_ok=True)
-apk = artifacts / "Backsy-1.0.0-beta.4.apk"
+apk = artifacts / "Backsy-1.0.0-beta.5.apk"
 source = Path("mobile/android/app/build/outputs/apk/release/app-release.apk")
 subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", source], check=True)
 subprocess.run([tools / "apksigner", "sign", "--ks", signing / "backsy.p12",

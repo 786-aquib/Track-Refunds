@@ -92,7 +92,17 @@ async function perform(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+  }).catch((error) => {
+    if (error?.name === "AbortError") throw error;
+    throw Error(
+      body &&
+        /^\/(refunds|accounts|transactions|gmail\/approve|profile)/.test(path)
+        ? "Connection lost. Refresh and check your records before submitting again."
+        : "Can’t reach Backsy. Check your connection and try again.",
+    );
   });
+  if (res.status === 401)
+    throw Error("Your session expired. Please sign in again.");
   if (
     (recovery ||
       gmail ||
@@ -327,6 +337,7 @@ export async function pickStatementPDF() {
 }
 
 export type Draft = {
+  fallback?: boolean;
   merchant: string | null;
   amount: string | null;
   reference: string | null;

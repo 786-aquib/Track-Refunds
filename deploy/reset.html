@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Reset password · Backsy</title>
+<script src="/reset.js" defer></script>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;background:#fafbf6;color:#161712;font:16px/1.5 system-ui;display:grid;place-items:center;padding:22px}main{width:min(100%,435px)}header{display:flex;gap:10px;align-items:center;font-size:28px;font-weight:800;letter-spacing:-1px}h1{background:#b5fa66;position:relative;overflow:hidden;padding:28px 22px;border-radius:28px;font-size:clamp(1.65rem,7vw,2.35rem);line-height:1.1;letter-spacing:-1px}h1:after{content:"";position:absolute;width:130px;height:130px;border:30px solid #fe9e29;border-radius:50%;right:-114px;top:26px}label,button{font-weight:650}input,button{display:block;font:inherit;width:100%;border:1px solid #cbd1c3;border-radius:16px;padding:14px;margin:6px 0 16px}button{background:#b5fa66;font-weight:700;border:none;border-radius:28px;cursor:pointer}button:disabled{opacity:.6}input[type=checkbox]{display:inline;width:auto;margin-right:8px;accent-color:#245222}#error:not(:empty){padding:14px;background:#fff0db;border-left:4px solid #fe9e29;border-radius:12px;color:#673508}a{color:#315f13}
+</style></head>
+<body><main>
+<header><img width="46" height="40" src="/logo.png" alt="">Backsy</header>
+<h1 id="title">Reset your<br>password</h1>
+<p id="status" role="status">Checking your link…</p>
+<form id="form" hidden method="post">
+<label>New password<input type="password" autocomplete="new-password" minlength="8" maxlength="128" id="password" required></label>
+<label>Confirm password<input type="password" autocomplete="new-password" minlength="8" maxlength="128" id="confirm" required></label>
+<label><input type="checkbox" id="show">Show passwords</label>
+<button id="save" type="submit">Update password</button>
+</form>
+<p id="error" role="alert"></p>
+<a href="/">Back to Backsy</a>
+</main></body></html>

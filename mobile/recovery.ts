@@ -3,7 +3,8 @@ import { Platform } from "react-native";
 import { createClient } from "@supabase/supabase-js";
 
 export const recoveryUrl =
-  process.env.EXPO_PUBLIC_RECOVERY_URL || "http://localhost:3000/";
+  process.env.EXPO_PUBLIC_RECOVERY_URL ||
+  "https://backsy-refunds.vercel.app/reset";
 
 export function authMessage(error: unknown) {
   const code = (error as { code?: string })?.code;
@@ -27,7 +28,10 @@ export function authMessage(error: unknown) {
     case "session_not_found":
       return "Sign in again or request a new reset link.";
   }
-  if (error instanceof Error && /network|fetch|offline|timed out/i.test(error.message))
+  if (
+    error instanceof Error &&
+    /network|fetch|offline|timed out/i.test(error.message)
+  )
     return "Unable to connect. Check your internet connection and try again.";
   return "We couldn’t complete that request. Please try again.";
 }

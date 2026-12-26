@@ -19,6 +19,7 @@ npx expo export --platform web --output-dir ../.local/site/public --max-workers 
 cd ..
 mv "$site/public/index.html" "$site/public/demo.html"
 cp deploy/landing.html "$site/public/index.html"
+backend/.venv/bin/python deploy/stage-reset.py
 cp store/{home,icon,feature}.png mobile/assets/logo.png "$site/public/"
 printf 'User-agent: *\nAllow: /\nSitemap: https://backsy-refunds.vercel.app/sitemap.xml\n' > "$site/public/robots.txt"
 echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://backsy-refunds.vercel.app/</loc></url></urlset>' > "$site/public/sitemap.xml"
@@ -41,6 +42,10 @@ for f in Path(".local/site").rglob("*"):
         assert not f.name.startswith(".env")
         data=f.read_bytes()
         for key,value in secrets:
+            if f == Path(".local/site/vercel.json") and key in ("SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_URL") and value.startswith(b"https://") and value.endswith(b".supabase.co"):
+                continue
+            if f == Path(".local/site/public/reset.js") and (key in ("SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_URL") or (key == "EXPO_PUBLIC_SUPABASE_KEY" and value.startswith(b"sb_publishable_"))):
+                continue
             if value in data:
                 raise SystemExit(f"Unexpected {key} in {f}")
 print("Staging check passed")

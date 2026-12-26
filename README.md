@@ -71,15 +71,11 @@ Run `npm ci --legacy-peer-deps` and `npm run web` in mobile/.
 The local web origin is http://localhost:8081. Demo changes reset on reload.
 Sign in to persist refunds and manual confirmations through the backend.
 
-### Local password recovery
+### Password recovery and dashboard caching
 
-Run `npm run recovery` from mobile/ and keep it running. The Supabase Site URL
-for local development is http://localhost:3000/. Open the reset email on the same
-Mac, set a new password and return to the app to sign in. The recovery page uses
-a temporary session in memory. Signed-in users can use Profile → Change password.
-For a hosted build, configure EXPO_PUBLIC_RECOVERY_URL and allow that exact HTTPS
-URL in Supabase Auth before building. This flow uses Supabase's default recovery
-email link and implicit flow.
+Both apps request Supabase recovery email links with an exact HTTPS redirect to https://backsy-refunds.vercel.app/reset. Use EXPO_PUBLIC_RECOVERY_URL to override it for another deployment, then allow that URL in Supabase Authentication. The hosted page expects the implicit recovery flow and talks directly to Supabase. Stage it with deploy/stage.sh using a publishable key in mobile/.env.local. Run node --test deploy/reset.test.mjs to test the form without sending email.
+
+Mobile devices store only an account-bound, timestamped overview of received and outstanding amounts and the open count in SecureStore. The app ignores snapshots after 24 hours and clears the saved summary on sign-out. A preview requires an existing signed-in session. Failed refreshes never queue writes.
 
 ### Match statement credits
 

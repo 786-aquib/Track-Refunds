@@ -1,3 +1,5 @@
+import { remember, cached } from "./cache";
+import type { Snapshot } from "./snapshot";
 import { Status, Progress, Notice, ScreenBoundary } from "./Status";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
@@ -273,6 +275,8 @@ function Dashboard() {
   const [owner, setOwner] = useState("");
   const [restoreAttempt, retryRestore] = useState(0);
   const [restoreFailed, setRestoreFailed] = useState(false);
+  const [saved, showSaved] = useState<Snapshot | null>(null);
+  const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
   const alerts = useReminders(owner, records, loading || failed);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
@@ -294,6 +298,8 @@ function Dashboard() {
   const [packet, setPacket] = useState<Packet>();
   const sync = useCallback(async (email: string, account: string) => {
     setOwner(account);
+    setStale(false);
+    showSaved((prev) => (prev?.owner === account ? prev : null));
     setFailed(false);
     note("");
     const id = ++generation.current;
@@ -308,7 +314,11 @@ function Dashboard() {
     set(publicDemo ? samples : []);
     load(Boolean(email));
     if (!email) return;
+    let acceptCache = true;
     const ledger = loadRefunds();
+    void cached(account).then((value) => {
+      if (generation.current === id && acceptCache) showSaved(value);
+    });
     void request("/profile")
       .then((profile) => {
         if (generation.current === id && profile.display_name)
@@ -319,7 +329,11 @@ function Dashboard() {
       .catch(() => {});
     try {
       const rows = await ledger;
-      if (id === generation.current) set(rows);
+      acceptCache = false;
+      if (id === generation.current) {
+        set(rows);
+        showSaved(null);
+      }
     } catch {
       if (id === generation.current) setFailed(true);
     } finally {
@@ -348,6 +362,7 @@ function Dashboard() {
       ) {
         clearTimeout(restoreTimer);
         setRestoreFailed(false);
+        if (event === "SIGNED_OUT" || !session) remember("");
         activeUser = session?.user.id;
         const email = session?.user.email || "";
         const account = activeUser || "";
@@ -364,15 +379,28 @@ function Dashboard() {
     };
   }, [sync, restoreAttempt]);
   useEffect(() => {
+    if (owner && !loading && !failed && !stale) remember(owner, records);
+  }, [owner, loading, failed, records, stale]);
+  useEffect(() => {
+    if (!owner || loading || !failed) return;
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void sync(user, owner);
+    });
+    return () => listener.remove();
+  }, [owner, user, loading, failed, sync]);
+  useEffect(() => {
     if (!owner || loading || failed || busy) return;
     let current = true;
     const listener = AppState.addEventListener("change", async (state) => {
       if (state !== "active") return;
       try {
         const latest = await loadRefunds();
-        if (current) set(latest);
+        if (current) {
+          set(latest);
+          setStale(false);
+        }
       } catch {
-        // Preserve the last known schedule when the API is offline.
+        if (current) setStale(true);
       }
     });
     return () => {
@@ -830,6 +858,64 @@ function Dashboard() {
         }}
       />
     );
+  if (owner && saved?.owner === owner && (loading || failed))
+    return (
+      <ScrollView
+        contentContainerStyle={{
+          flexGrow: 1,
+          padding: 20,
+          gap: 18,
+          justifyContent: "center",
+        }}
+      >
+        <View style={row}>
+          <Image
+            source={require("./assets/logo.png")}
+            resizeMode="contain"
+            style={{ width: 45, height: 40 }}
+          />
+          <T w={700} size={24}>
+            Backsy
+          </T>
+        </View>
+        <View style={{ ...card, backgroundColor: "#b5fa66", gap: 12 }}>
+          <ReceiptArt />
+          <T w={600}>Outstanding refunds</T>
+          <View style={{ marginRight: 98 }}>
+            <T w={700} size={30}>
+              {cash(saved.outstanding)}
+            </T>
+          </View>
+          <T>{saved.openCount} open</T>
+        </View>
+        <View style={{ ...card, gap: 8 }}>
+          <T w={700}>Received · {cash(saved.received)}</T>
+          <T c={gray} size={13}>
+            Saved {new Date(saved.at).toLocaleString()} · Read only
+          </T>
+        </View>
+        {loading ? (
+          <Progress label="Refreshing refunds…" />
+        ) : (
+          <>
+            <Notice message="Can’t refresh right now. These totals may have changed." />
+            <Button label="Try again" on={() => sync(user, owner)} />
+            <Button
+              label="Sign out"
+              soft
+              disabled={busy}
+              on={() =>
+                run(async () => {
+                  const { error } = await auth.signOut({ scope: "local" });
+                  if (error) throw error;
+                })
+              }
+            />
+            {!!message && <Notice message={message} />}
+          </>
+        )}
+      </ScrollView>
+    );
   if (loading) return <Status subject={owner ? "refunds" : "account"} />;
   if (!publicDemo && !owner) return <AccountWelcome />;
   if (failed)
@@ -967,6 +1053,14 @@ function Dashboard() {
             {wide && avatar}
           </View>
         </View>
+        {stale && !modal && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => sync(user, owner)}
+          >
+            <Notice message="Couldn’t refresh. Showing earlier data. Tap to reconnect." />
+          </Pressable>
+        )}
         {!modal && message && (
           <Pressable onPress={() => sync(user, owner)}>
             <Notice message={message + " Tap to reload."} />
@@ -1299,6 +1393,9 @@ function Dashboard() {
                     assumed: draft.initiated_on ? "" : "yes",
                     reference: reference || "",
                     summary: [
+                      draft.fallback
+                        ? "Gemini unavailable. Read without AI"
+                        : null,
                       category,
                       timeline,
                       status !== "unknown" ? status : null,
