@@ -1,3 +1,4 @@
+import { pendingMail, homeQueue } from "./homeMail";
 import { weeklyActivity } from "./weekly";
 import { returnedPin } from "./gmailReturn";
 import { PolicyLinks, removal, connections, contact } from "./Privacy";
@@ -565,7 +566,8 @@ function Dashboard() {
       />
     </View>
   );
-  async function save(rows: Refund[]) {
+  async function save(rows: Refund[], stayHome = false) {
+    const version = generation.current;
     const unique = new Map(records.map((r) => [r.id, r]));
     for (const r of rows) {
       const prior = unique.get(r.id);
@@ -587,10 +589,11 @@ function Dashboard() {
           expected_by,
           initiated_on: r.initiated_on,
         });
+      if (version !== generation.current) return;
       set((prev) => (prev.some((x) => x.id === r.id) ? prev : [r, ...prev]));
     }
     periodSet("All time");
-    navigate("Refunds");
+    if (!stayHome) navigate("Refunds");
   }
   const nav = (p: string, i: number) => {
     const Icon = icons[i],
@@ -669,6 +672,51 @@ function Dashboard() {
       <T size={12}>{period}</T>
     </Pressable>
   );
+  const gmailPanel = (
+    <GmailReview
+      key={owner}
+      home={!modal}
+      track={(item) => run(async () => {
+        const row = create(item.merchant, item.amount, item.due, item.reference, item.id);
+        await save([{ ...row, initiated_on: item.start || null }], true);
+      })}
+      manage={() => open("Gmail discovery")}
+      refreshLedger={refreshLedger}
+      activity={() => { open("Notifications"); void refreshActivity(); }}
+      manual={() => open("Read refund")}
+      records={records}
+      busy={busy}
+      run={run}
+      approved={async (id) => {
+        const version = generation.current;
+        const latest = await loadRefunds();
+        if (version !== generation.current) return;
+        set(latest);
+        const r = latest.find((x) => x.id === id);
+        if (r) {
+          select(r);
+          open("Refund details", {
+            credited: String(r.received_paise / 100),
+          });
+        }
+      }}
+      review={(item) =>
+        open("Review refund", {
+          id: item.id,
+          merchant: item.merchant,
+          amount: item.amount,
+          due: item.due,
+          reference: item.reference,
+          timeline: item.timeline,
+          start: item.start,
+          summary: ["Gmail", item.status, item.timeline]
+            .filter(Boolean)
+            .join(" · "),
+        })
+      }
+    />
+  );
+  const recentUpdate = events.find((event) => !event.read_at && !event.undone_at);
   const hero = (
     <>
       <View
@@ -1123,6 +1171,18 @@ function Dashboard() {
             <View style={{ flexDirection: wide ? "row" : "column", gap: 18 }}>
               <View style={{ flex: wide ? 1 : undefined, gap: 16 }}>
                 {hero}
+                {recentUpdate && (
+                  <Pressable accessibilityRole="button"
+                    onPress={() => { open("Notifications"); void refreshActivity(); }}
+                    style={{ ...card, backgroundColor: mint, padding: 14, gap: 5 }}>
+                    <T w={700}>{recentUpdate.merchant} · {cash(recentUpdate.amount_paise)}</T>
+                    <T c={green}>
+                      {recentUpdate.kind === "created" ? "Refund added" :
+                        recentUpdate.kind === "partial" ? "Partial payment received" : "Paid in full"} · View activity or undo
+                    </T>
+                  </Pressable>
+                )}
+                {!!user && !!owner && !publicDemo && !modal && !stale && gmailPanel}
                 {alert}
                 {actions}
               </View>
@@ -1891,43 +1951,7 @@ function Dashboard() {
                 <Button soft label="Cancel" on={() => open("Privacy & data")} />
               </>
             )}
-            {modal === "Gmail discovery" && (
-              <GmailReview
-                refreshLedger={refreshLedger}
-                activity={() => { open("Notifications"); void refreshActivity(); }}
-                manual={() => open("Read refund")}
-                records={records}
-                busy={busy}
-                run={run}
-                approved={async (id) => {
-                  const version = generation.current;
-                  const latest = await loadRefunds();
-                  if (version !== generation.current) return;
-                  set(latest);
-                  const r = latest.find((x) => x.id === id);
-                  if (r) {
-                    select(r);
-                    open("Refund details", {
-                      credited: String(r.received_paise / 100),
-                    });
-                  }
-                }}
-                review={(item) =>
-                  open("Review refund", {
-                    id: item.id,
-                    merchant: item.merchant,
-                    amount: item.amount,
-                    due: item.due,
-                    reference: item.reference,
-                    timeline: item.timeline,
-                    start: item.start,
-                    summary: ["Gmail", item.status, item.timeline]
-                      .filter(Boolean)
-                      .join(" · "),
-                  })
-                }
-              />
-            )}
+            {modal === "Gmail discovery" && gmailPanel}
             {modal === "Import" && (
               <>
                 {user && (
@@ -2787,6 +2811,9 @@ type MailReport = {
 };
 
 function GmailReview({
+  track,
+  home,
+  manage,
   refreshLedger,
   activity,
   manual,
@@ -2799,6 +2826,9 @@ function GmailReview({
   records: Refund[];
   busy: boolean;
   run: (task: () => Promise<void>) => void;
+  track: (item: MailItem) => void;
+  home: boolean;
+  manage: () => void;
   refreshLedger: () => Promise<void>;
   activity: () => void;
   manual: () => void;
@@ -2816,29 +2846,41 @@ function GmailReview({
   const [pending, setPending] = useState(false);
   const [ranked, setRanked] = useState<Ranked[]>([]);
   const sequence = useRef(0);
+  const matchKey = useRef("");
   const refresh = useCallback(async () => {
     const id = ++sequence.current;
     try {
       const next: MailReport = await request("/gmail/status");
       if (id !== sequence.current) return;
+      if (!next.connected || next.synced_at !== synced.current) {
+        matchKey.current = "";
+        setRanked([]);
+      }
       setReport(next);
       if (next.automation && next.synced_at && next.synced_at !== synced.current) {
         await refreshLedger();
         if (id !== sequence.current) return;
-        synced.current = next.synced_at;
       }
+      synced.current = next.synced_at;
       if (next.connected && next.items.some((x) => x.kind === "credit")) {
-        const results = await request("/gmail/matches");
-        if (id !== sequence.current) return;
-        setRanked(results);
-      } else setRanked([]);
+        const key = next.items.map((item) => item.id).join(",");
+        if (!home || key !== matchKey.current) {
+          const results = await request("/gmail/matches");
+          if (id !== sequence.current) return;
+          matchKey.current = key;
+          setRanked(results);
+        }
+      } else {
+        matchKey.current = "";
+        setRanked([]);
+      }
 
       setProblem("");
     } catch {
       if (id === sequence.current)
         setProblem("Could not check Gmail. Check the API and try again.");
     }
-  }, [refreshLedger]);
+  }, [home, refreshLedger]);
   useEffect(() => {
     const initial = setTimeout(refresh, 0);
     const listener = AppState.addEventListener("change", (s) => {
@@ -2868,7 +2910,7 @@ function GmailReview({
         ask(false);
         confirmClear(false);
         if (path === "clear" || path === "disconnect") {
-          ++sequence.current;
+          sequence.current += 1;
           setReport(undefined);
           setRanked([]);
           setPin("");
@@ -2905,6 +2947,7 @@ function GmailReview({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      sequence.current += 1;
       stop.current();
     };
   }, []);
@@ -3038,6 +3081,11 @@ function GmailReview({
       )}
     </>
   );
+  if (home && !report) return problem ? (
+    <Button soft label="Retry Gmail updates" on={refresh} />
+  ) : null;
+  if (home && !report?.connected) return null;
+  if (home && report?.reconnect) return <Button soft label="Reconnect Gmail" on={manage} />;
   if (phase) return <Progress label={phase} />;
   if (!report)
     return (
@@ -3142,19 +3190,7 @@ function GmailReview({
         <Button soft disabled={busy} label="Cancel" on={() => ask(false)} />
       </>
     );
-  const items = [...(report.incomplete ?? []), ...report.items].filter((m) =>
-    m.kind === "credit"
-      ? !records.some((r) =>
-          r.credits?.some((c) => c.bank_reference === m.reference),
-        )
-      : !records.some(
-          (r) =>
-            r.id === m.id ||
-            (!!m.reference &&
-              r.merchant.toLowerCase() === m.merchant.toLowerCase() &&
-              r.reference?.toLowerCase() === m.reference.toLowerCase()),
-        ),
-  );
+  const items = pendingMail([...(report.incomplete ?? []), ...report.items], records);
   const groups = new Map<
     string,
     { item: MailItem; match: Ranked["matches"][number] }[]
@@ -3163,14 +3199,51 @@ function GmailReview({
     const item = items.find((x) => x.id === row.id);
     if (!item) continue;
     for (const match of row.matches) {
+      if (!records.some((r) => r.id === match.id && remaining(r) > 0) &&
+          !items.some((i) => i.kind === "refund" && i.amount && i.merchant && i.id === match.id)) continue;
       const group = groups.get(match.id) || [];
       group.push({ item, match });
       groups.set(match.id, group);
     }
   }
-  const current = Math.min(page, Math.max(0, Math.ceil(items.length / 5) - 1));
+  const queue = homeQueue(items, groups);
+  const pages = home ? queue.length : Math.ceil(items.length / 5);
+  const current = Math.min(page, Math.max(0, pages - 1));
+  const focus = queue[current];
+  const visible = home ? items.filter((item) => item.id === focus?.message)
+    : items.slice(current * 5, current * 5 + 5);
+  const setup = report.monitoring && report.automation === false;
+  if (home && !queue.length && !setup && !problem && !report.problem && !report.more) return null;
   return (
-    <>
+    <View style={{ gap: 10 }}>
+      {home ? (
+        <View style={{ gap: 8 }}>
+          <View style={between}>
+            <T size={17} w={700}>{queue.length ? "From Gmail" : "Gmail updates"}</T>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={manage}>
+              <T c={green} w={600}>Manage</T>
+            </Pressable>
+          </View>
+          {!!(problem || report.problem) && <Button soft label="Retry Gmail updates" on={refresh} />}
+          {report.more && <Button soft disabled={busy} label="Scan remaining messages" on={() => action("scan")} />}
+          {setup && (confirmAuto ? (
+            <View style={{ ...card, padding: 14, gap: 10 }}>
+              <T w={700}>Track verified emails automatically?</T>
+              <T size={13}>Future scans can add new refunds from Amazon India, Flipkart and Myntra. Verified bank credits with a matching order and merchant can mark refunds partially or fully paid. Check your bank. Undo changes in Notifications.</T>
+              <Button disabled={busy} label="Enable automatic updates" on={() => action("automation", { enabled: true })} />
+              <Button soft disabled={busy} label="Keep manual review" on={() => explain(false)} />
+            </View>
+          ) : (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => explain(true)}
+              style={{ ...between, backgroundColor: mint, borderRadius: 16, padding: 13 }}>
+              <T c={green} w={600} size={13}>Set up automatic refund tracking</T>
+              <ChevronRight size={16} color={green} />
+            </Pressable>
+          ))}
+          {!!focus?.group && <T size={13} c={gray}>Check the credit against your bank before confirming.</T>}
+        </View>
+      ) : (
+        <>
       <View style={{ ...card, backgroundColor: mint, gap: 6, padding: 14 }}>
         <T w={700}>{report.address}</T>
         <T>
@@ -3210,7 +3283,7 @@ function GmailReview({
           <T w={700} size={17}>Automatic updates · {report.automation ? "On" : "Off"}</T>
           <T size={13} c={gray}>
             Add new refund notices and link partial or full credits on each scan.
-            Uncertain matches stay here for review.
+            Review uncertain matches here or on Home.
           </T>
           {confirmAuto && !report.automation ? (
             <>
@@ -3253,7 +3326,10 @@ function GmailReview({
           entered manually.
         </T>
       )}
+        </>
+      )}
       {Array.from(groups, ([id, rows]) => {
+        if (home && id !== focus?.group) return null;
         const saved = records.find((r) => r.id === id);
         const notice = items.find((i) => i.id === id && i.kind === "refund");
         if (!saved && !notice) return null;
@@ -3289,6 +3365,7 @@ function GmailReview({
                     });
                     await approved(id);
                   } catch (err) {
+                    matchKey.current = "";
                     await refresh();
                     throw err;
                   }
@@ -3298,22 +3375,25 @@ function GmailReview({
           </View>
         );
       })}
-      {!!items.length && <T w={700}>Individual messages</T>}
-      {items.slice(current * 5, current * 5 + 5).map((item) => {
-        const credit = {
-          posted_on: item.date,
-          bank_reference: item.reference,
-          amount_paise: item.amount ? paise(item.amount) : null,
-        };
+      {!home && !!items.length && <T w={700}>Individual messages</T>}
+      {visible.map((item) => {
+        const quick = home && item.kind === "refund" && !!item.merchant && !!item.amount && !!item.reference;
         return (
           <View key={item.id} style={{ ...card, padding: 14, gap: 9 }}>
-            <T c={gray} size={12}>
-              {item.kind === "credit" ? "Possible credit" : "Refund notice"} ·{" "}
-              {item.date}
-            </T>
+            <View style={between}>
+              <T c={gray} size={12}>
+                {item.kind === "credit" ? "Possible credit" : "Refund notice"} · {dateLabel(item.date)}
+              </T>
+              {home && (
+                <Pressable accessibilityRole="button" disabled={busy} hitSlop={8}
+                  onPress={() => action("dismiss", { id: item.id })}>
+                  <T c={gray} size={13}>Dismiss</T>
+                </Pressable>
+              )}
+            </View>
             <T w={700} size={18}>
               {item.merchant || "Unknown merchant"} ·{" "}
-              {credit.amount_paise === null ? "Check amount" : cash(credit.amount_paise)}
+              {item.amount ? cash(paise(item.amount)) : "Check amount"}
             </T>
             <T size={12}>
               {item.sender} {item.reference && " · " + item.reference}
@@ -3324,29 +3404,33 @@ function GmailReview({
                   {item.timeline || item.status}
                   {item.due && " · Due " + item.due}
                 </T>
-                <Button
-                  label="Review refund"
-                  disabled={busy}
-                  on={() => review(item)}
-                />
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {quick && (
+                    <View style={{ flex: 1 }}>
+                      <Button label="Track refund" disabled={busy} on={() => track(item)} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Button soft={quick} label={home ? "Review details" : "Review refund"}
+                      disabled={busy} on={() => review(item)} />
+                  </View>
+                </View>
               </>
             ) : (
               <T c={gray}>
-                {ranked.find((x) => x.id === item.id)?.matches.length
+                {!home && ranked.find((x) => x.id === item.id)?.matches.length
                   ? "See suggested refunds above."
                   : "No suitable refund found yet."}
               </T>
             )}
-            <Button
-              soft
-              disabled={busy}
-              label="Dismiss"
-              on={() => action("dismiss", { id: item.id })}
-            />
+            {!home && (
+              <Button soft disabled={busy} label="Dismiss"
+                on={() => action("dismiss", { id: item.id })} />
+            )}
           </View>
         );
       })}
-      {items.length > 5 && (
+      {pages > 1 && (
         <View style={between}>
           <Button
             soft
@@ -3355,16 +3439,17 @@ function GmailReview({
             on={() => setPage(current - 1)}
           />
           <T>
-            {current + 1} / {Math.ceil(items.length / 5)}
+            {current + 1} / {pages}
           </T>
           <Button
             soft
-            disabled={(current + 1) * 5 >= items.length || busy}
+            disabled={current + 1 >= pages || busy}
             label="Next"
             on={() => setPage(current + 1)}
           />
         </View>
       )}
+      {!home && <>
       <T c={gray}>
         Suggestions and checked message IDs cover a rolling 30 days. Clearing
         them pauses monitoring.
@@ -3391,7 +3476,8 @@ function GmailReview({
         label="Disconnect Gmail"
         on={() => ask(true)}
       />
-    </>
+      </>}
+    </View>
   );
 }
 
