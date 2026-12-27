@@ -45,6 +45,37 @@ class GmailTest(TestCase):
         self.assertIsNone(mail_reader.classify(message("OTP: 000123 " + notice)))
         self.assertIsNone(mail_reader.classify(message("INR 5,000 salary credited")))
 
+    def test_unlisted_merchant_review(self):
+        raw = message("Your PEPPER refund of INR 2499 for order #402-881 has been initiated successfully. Refund details Merchant PEPPER Order #402-881")
+        raw["payload"]["headers"].append(dict(name="Subject", value="PEPPER refund of INR 2,499 for order #402-881"))
+        item = mail_reader.classify(raw)
+        self.assertEqual((item["merchant"], item["amount"], item["reference"]), ("PEPPER", "2499", "402-881"))
+        self.assertFalse(item["auto_safe"])
+        self.assertIsNone(mail_reader.suggested_merchant("Your refund initiated", ""))
+        self.assertIsNone(mail_reader.suggested_merchant("ABC refund initiated", "Merchant XYZ Order ID"))
+        self.assertEqual(mail_reader.suggested_merchant("", "Merchant Green Shop Order ID"), "Green Shop")
+
+    def test_contextual_review_only(self):
+        examples = [
+            ("Your money is on its way back. INR 450 for order #12345", "", "450"),
+            ("₹1,299 is on its way back to your card for order #42001", "", "1299"),
+            ("Razorpay processed a refund of INR 700 on behalf of Urban Cart for order #98765", "Urban Cart", "700"),
+            ("Purchase ₹4,999 charges ₹500 Amount returning to your account ₹4,499", "", "4499"),
+            ("Amazon partial refund approved for order #12345. Purchase amount INR 900", "Amazon", ""),
+            ("Amazon refund approved for order #402-881. INR 100 or INR 200", "Amazon", ""),
+            ("Refund approved for order #402-881. Check your bank.", "", ""),
+            ("Amazon refund initiated. Refund amount: INR 500. Purchase INR 2,000", "Amazon", "500"),
+        ]
+        for body, merchant, amount in examples:
+            with self.subTest(body=body):
+                item = mail_reader.classify(message(body))
+                self.assertEqual((item["merchant"], item["amount"]), (merchant, amount))
+                self.assertFalse(item["auto_safe"])
+                self.assertEqual(item["kind"], "refund")
+        for body in ["Amazon refund request was rejected INR 500", "OTP for refund initiated INR 100",
+                     "Earn money back with your next purchase of INR 500", "Return window closes tomorrow"]:
+            self.assertIsNone(mail_reader.classify(message(body)))
+
     def test_full_flow(self):
         owner = uuid4()
         urls = []
@@ -75,10 +106,10 @@ class GmailTest(TestCase):
                 self.assertIn("after:", req.url.params["q"])
                 if "pageToken" not in req.url.params:
                     return ok(messages=[dict(id="a")], nextPageToken="more")
-                return ok(messages=[dict(id=x) for x in "bcd"])
+                return ok(messages=[dict(id=x) for x in "bcde"])
             return ok(
                 **message(
-                    credit if path.endswith("/b") else notice,
+                    credit if path.endswith("/b") else "Refund approved for order #12345" if path.endswith("/e") else notice,
                     31 * 86400 if path.endswith("/d") else 60,
                 )
             )
@@ -132,7 +163,8 @@ class GmailTest(TestCase):
             self.assertFalse(c.get(path + "status").json()["monitoring"])
             self.assertEqual(c.post(path + "scan").status_code, 200)
             status = c.get(path + "status").json()
-            self.assertEqual((status["count"], len(status["items"])), (3, 2))
+            self.assertEqual([i["reference"] for i in status["incomplete"]], ["12345"])
+            self.assertEqual((status["count"], len(status["items"])), (4, 2))
             self.assertNotIn("test-refresh", str(status))
             encrypted = db.execute(
                 text("SELECT secret,report FROM gmail_links WHERE user_id=:u"),
@@ -223,6 +255,25 @@ class IncrementalTest(TestCase):
             mail_reader.discover(client, unchanged)
             self.assertEqual(calls[3:], ["history", "profile", "messages"])
 
+    def test_legacy_skips_rechecked_once_without_restoring_dismissals(self):
+        now = int(time.time())
+        calls = []
+        def google(req):
+            key = req.url.path.split("/")[-1]
+            calls.append(key)
+            return httpx.Response(200, json={
+                "profile": {"historyId": "12"}, "history": {"historyId": "12"},
+                "messages": {"messages": [{"id": "miss"}, {"id": "dismissed"}]},
+                "miss": message("Refund initiated INR 2499 Merchant PEPPER Order #402-881", 60),
+                "dismissed": message(notice, 60),
+            }[key])
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            old = dict(seen={"miss": now-60, "dismissed": now-60}, history_id="10", full_check=now)
+            updated = mail_reader.discover(client, old, now)
+            self.assertEqual([i["merchant"] for i in updated["items"]], ["PEPPER"])
+            self.assertEqual(mail_reader.discover(client, updated, now)["read"], 0)
+            self.assertEqual(calls.count("miss"), 1)
+
     def test_changed_mail_is_filtered_and_seen_ids_are_skipped(self):
         calls = []
 
@@ -239,7 +290,7 @@ class IncrementalTest(TestCase):
         now = int(time.time())
         with httpx.Client(transport=httpx.MockTransport(google)) as client:
             result = mail_reader.discover(client, dict(
-                seen={"old": now}, history_id="10", full_check=now))
+                merchant_v2=True, seen={"old": now}, history_id="10", full_check=now))
         self.assertEqual(calls, ["history", "profile", "messages", "new"])
         self.assertEqual(result["read"], 1)
         self.assertEqual(result["history_id"], "12")

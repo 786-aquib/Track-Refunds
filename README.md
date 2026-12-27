@@ -8,7 +8,7 @@
     <a href="https://backsy-refunds.vercel.app/app"><strong>Open the app</strong></a>
   </p>
   <p>
-    <a href="https://github.com/786-aquib/Track-Refunds/releases/download/v1.0.0-beta.8/Backsy-1.0.0-beta.8.apk">Download Android APK ↓</a> &nbsp; · &nbsp;
+    <a href="https://github.com/786-aquib/Track-Refunds/releases/download/v1.0.0-beta.9/Backsy-1.0.0-beta.9.apk">Download Android APK ↓</a> &nbsp; · &nbsp;
     <a href="https://backsy-refunds.vercel.app/app?install=ios">Install on iPhone ↗</a>
   </p>
 </div>
@@ -35,7 +35,7 @@ A merchant says your ₹1,850 refund is on its way. Your bank shows a credit of 
 | Decide who to contact | Ask **“Which refunds need a follow-up?”** to see overdue balances and prepare a recovery plan. |
 | Spot slow merchants | Compare refund timelines, typical arrival ranges and monthly totals in Insights. |
 
-> **Beta access** · Android users can [verify the APK checksum](https://github.com/786-aquib/Track-Refunds/releases/tag/v1.0.0-beta.8). On iPhone, open the [web app in Safari](https://backsy-refunds.vercel.app/app?install=ios) and choose **Share → Add to Home Screen**. The app needs an internet connection. Google verification is pending, so Gmail access may be limited. You can track refunds without Gmail.
+> **Beta access** · Android users can [verify the APK checksum](https://github.com/786-aquib/Track-Refunds/releases/tag/v1.0.0-beta.9). On iPhone, open the [web app in Safari](https://backsy-refunds.vercel.app/app?install=ios) and choose **Share → Add to Home Screen**. The app needs an internet connection. Google verification is pending, so Gmail access may be limited. You can track refunds without Gmail.
 
 ## How matching works
 

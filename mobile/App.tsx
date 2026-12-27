@@ -2771,6 +2771,7 @@ type MailItem = {
   status: string;
 };
 type MailReport = {
+  incomplete?: MailItem[];
   automation?: boolean;
   unread_updates?: number;
   reconnect?: boolean;
@@ -3141,7 +3142,7 @@ function GmailReview({
         <Button soft disabled={busy} label="Cancel" on={() => ask(false)} />
       </>
     );
-  const items = report.items.filter((m) =>
+  const items = [...(report.incomplete ?? []), ...report.items].filter((m) =>
     m.kind === "credit"
       ? !records.some((r) =>
           r.credits?.some((c) => c.bank_reference === m.reference),
@@ -3302,7 +3303,7 @@ function GmailReview({
         const credit = {
           posted_on: item.date,
           bank_reference: item.reference,
-          amount_paise: paise(item.amount),
+          amount_paise: item.amount ? paise(item.amount) : null,
         };
         return (
           <View key={item.id} style={{ ...card, padding: 14, gap: 9 }}>
@@ -3312,7 +3313,7 @@ function GmailReview({
             </T>
             <T w={700} size={18}>
               {item.merchant || "Unknown merchant"} ·{" "}
-              {cash(credit.amount_paise)}
+              {credit.amount_paise === null ? "Check amount" : cash(credit.amount_paise)}
             </T>
             <T size={12}>
               {item.sender} {item.reference && " · " + item.reference}

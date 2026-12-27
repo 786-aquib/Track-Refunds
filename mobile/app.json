@@ -10,7 +10,7 @@
     "extra": { "eas": { "projectId": "26045e97-f878-417f-9a81-5bfa8df645b8" } },
     "scheme": "com.aquibmahmood.backsy",
     "ios": { "bundleIdentifier": "com.aquibmahmood.backsy" },
-    "version": "1.0.0-beta.8",
+    "version": "1.0.0-beta.9",
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-secure-store",
@@ -28,7 +28,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.aquibmahmood.backsy",
-      "versionCode": 8,
+      "versionCode": 9,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",

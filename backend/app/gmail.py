@@ -294,6 +294,8 @@ def recent(report, now=None):
     cutoff = (time() if now is None else now) - DAYS
     return {
         **report,
+        **({"merchant_retry": {k: ts for k, ts in report["merchant_retry"].items() if ts >= cutoff}}
+           if "merchant_retry" in report else {}),
         "seen": {key: ts for key, ts in report.get("seen", {}).items() if ts >= cutoff},
         "items": [item for item in report.get("items", []) if item["timestamp"] >= cutoff],
     }
@@ -357,7 +359,9 @@ def status(owner: Owner, response: Response):
         reconnect=bool(link.problem and link.problem.startswith("Google access expired")),
         more=report.get("more", False),
         count=len(report.get("seen", {})),
-        items=[i for i in report.get("items", []) if i["timestamp"] >= time() - DAYS],
+        # Older clients require a numeric amount and can match drafts to bank credits.
+        items=[i for i in report.get("items", []) if i["amount"] and (i["merchant"] or i["kind"] == "credit")],
+        incomplete=[i for i in report.get("items", []) if i["kind"] == "refund" and not (i["amount"] and i["merchant"])],
     )
 
 

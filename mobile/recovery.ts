@@ -18,6 +18,9 @@ export function authMessage(error: unknown) {
     case "same_password":
       return "Choose a password different from your current one.";
     case "over_email_send_rate_limit":
+      return "Backsy has reached its email limit. Check your inbox and spam for an earlier link. If none arrived, try again in about an hour.";
+    case "email_address_not_authorized":
+      return "Backsy can’t send email to this address yet. Contact Backsy support.";
     case "over_request_rate_limit":
       return "Too many requests. Wait a few minutes before trying again.";
     case "user_already_exists":
