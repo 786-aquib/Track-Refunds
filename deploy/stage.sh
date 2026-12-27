@@ -20,6 +20,7 @@ cd ..
 mv "$site/public/index.html" "$site/public/demo.html"
 cp deploy/landing.html "$site/public/index.html"
 backend/.venv/bin/python deploy/stage-reset.py
+backend/.venv/bin/python deploy/stage-app.py
 cp store/{home,icon,feature}.png mobile/assets/logo.png "$site/public/"
 printf 'User-agent: *\nAllow: /\nSitemap: https://backsy-refunds.vercel.app/sitemap.xml\n' > "$site/public/robots.txt"
 python3 deploy/policies.py
@@ -45,6 +46,8 @@ for f in Path(".local/site").rglob("*"):
             if f == Path(".local/site/vercel.json") and key in ("SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_URL") and value.startswith(b"https://") and value.endswith(b".supabase.co"):
                 continue
             if f == Path(".local/site/public/reset.js") and (key in ("SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_URL") or (key == "EXPO_PUBLIC_SUPABASE_KEY" and value.startswith(b"sb_publishable_"))):
+                continue
+            if f.parent == Path(".local/site/public/_expo/static/js/web") and f.name in Path(".local/site/public/app.html").read_text() and ((key in ("SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_URL") and value == b"https://njfzzfxeexffarzidmem.supabase.co") or (key == "EXPO_PUBLIC_SUPABASE_KEY" and value.startswith(b"sb_publishable_"))):
                 continue
             if value in data:
                 raise SystemExit(f"Unexpected {key} in {f}")
