@@ -28,3 +28,14 @@ export function homeQueue(items: Notice[], groups: Map<string, { item: Notice }[
   }
   return queue;
 }
+
+// Format the Gmail instant on the device. Never parse a date-only field as receipt time.
+export function mailTime(value?: number | string | null, timeZone?: string) {
+  if (!value || (typeof value === "string" && !value.includes("T"))) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toLocaleString("en-GB", {
+    day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: true, timeZone,
+  });
+}

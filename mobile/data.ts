@@ -155,6 +155,7 @@ export function loadRefunds() {
   }, 20000);
 }
 export type Refund = {
+  gmail_received_at?: string | null;
   initiated_on?: string | null;
   milestones?: Record<string, string>;
   manual_log?: { day: string; delta: number }[];

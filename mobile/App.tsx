@@ -1,5 +1,5 @@
 import { releaseInfo } from "./releaseInfo";
-import { pendingMail, homeQueue } from "./homeMail";
+import { pendingMail, homeQueue, mailTime } from "./homeMail";
 import { weeklyActivity } from "./weekly";
 import { returnedPin } from "./gmailReturn";
 import { PolicyLinks, removal, connections, contact } from "./Privacy";
@@ -583,7 +583,7 @@ function Dashboard() {
     for (const r of rows) {
       const { merchant, expected_paise, reference, expected_by } = r;
       if (user)
-        await request("/refunds/" + r.id, {
+        await request("/refunds/" + r.id + (r.gmail_received_at ? "?from_gmail=true" : ""), {
           merchant,
           expected_paise,
           reference,
@@ -679,7 +679,9 @@ function Dashboard() {
       home={!modal}
       track={(item) => run(async () => {
         const row = create(item.merchant, item.amount, item.due, item.reference, item.id);
-        await save([{ ...row, initiated_on: item.start || null }], true);
+        await save([{ ...row, initiated_on: item.start || null,
+          gmail_received_at: item.received_at_ms ? new Date(item.received_at_ms).toISOString() : null,
+        }], true);
       })}
       manage={() => open("Gmail discovery")}
       refreshLedger={refreshLedger}
@@ -710,7 +712,8 @@ function Dashboard() {
           reference: item.reference,
           timeline: item.timeline,
           start: item.start,
-          summary: ["Gmail", item.status, item.timeline]
+          mailReceived: item.received_at_ms ? new Date(item.received_at_ms).toISOString() : "",
+          summary: ["Gmail", mailTime(item.received_at_ms), item.timeline]
             .filter(Boolean)
             .join(" · "),
         })
@@ -910,7 +913,9 @@ function Dashboard() {
                 {r.merchant}
               </T>
               <T c={gray} size={12}>
-                {dateLabel(r.created_at)}
+                {r.gmail_received_at
+                  ? "Gmail · " + mailTime(r.gmail_received_at)
+                  : "Added " + new Date(r.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
                 {r.reference ? "  ·  #" + r.reference : ""}
               </T>
             </View>
@@ -1176,6 +1181,9 @@ function Dashboard() {
                   <Pressable accessibilityRole="button"
                     onPress={() => { open("Notifications"); void refreshActivity(); }}
                     style={{ ...card, backgroundColor: mint, padding: 14, gap: 5 }}>
+                    {!!recentUpdate.gmail_received_at && (
+                      <T size={12} c={gray}>Email received · {mailTime(recentUpdate.gmail_received_at)}</T>
+                    )}
                     <T w={700}>{recentUpdate.merchant} · {cash(recentUpdate.amount_paise)}</T>
                     <T c={green}>
                       {recentUpdate.kind === "created" ? "Refund added" :
@@ -1737,6 +1745,7 @@ function Dashboard() {
                           );
                         r.initiated_on = fields.start;
                       }
+                      if (fields.mailReceived) r.gmail_received_at = fields.mailReceived;
                       edit({ ...fields, id: r.id });
                       await save([r]);
                     })
@@ -1758,6 +1767,9 @@ function Dashboard() {
                 <T size={32} w={700}>
                   {cash(selected.expected_paise)}
                 </T>
+                {!!selected.gmail_received_at && (
+                  <T c={gray}>Email received · {mailTime(selected.gmail_received_at)}</T>
+                )}
                 {[
                   ["Status", status(selected)],
                   ["Expected by", dateLabel(selected.expected_by)],
@@ -1790,7 +1802,7 @@ function Dashboard() {
                 {selected.credits?.map((c) => (
                   <View key={c.bank_reference} style={{ gap: 6 }}>
                     <T>
-                      {c.posted_on} · {c.bank_reference}
+                      {c.gmail_received_at ? "Credit email · " + mailTime(c.gmail_received_at) : c.posted_on} · {c.bank_reference}
                     </T>
                     <Button
                       soft
@@ -2615,6 +2627,7 @@ function ReadRefund({
 }
 
 type AutoEvent = {
+  gmail_received_at?: string | null;
   id: string;
   refund_id: string;
   kind: "created" | "partial" | "completed";
@@ -2660,7 +2673,7 @@ function AutoActivity({
               <T w={700} c={green} size={13}>
                 {e.undone_at ? "Undone" : headline}
               </T>
-              <T size={12} c={gray}>{new Date(e.created_at).toLocaleDateString()}</T>
+              <T size={12} c={gray}>{e.gmail_received_at ? "Gmail · " + mailTime(e.gmail_received_at) : "Recorded " + new Date(e.created_at).toLocaleDateString()}</T>
             </View>
             <T w={700} size={18}>{e.merchant} · {cash(e.amount_paise)}</T>
             <T c={gray} size={13}>
@@ -2784,6 +2797,9 @@ function Inbox({
 }
 
 type MailItem = {
+  received_at_ms?: number;
+  due_estimated?: boolean;
+  explicit_start?: boolean;
   id: string;
   kind: "refund" | "credit";
   merchant: string;
@@ -2864,7 +2880,7 @@ function GmailReview({
         if (id !== sequence.current) return;
       }
       synced.current = next.synced_at;
-      if (next.connected && next.items.some((x) => x.kind === "credit")) {
+      if (!home && next.connected && !next.automation && next.items.some((x) => x.kind === "credit")) {
         const key = next.items.map((item) => item.id).join(",");
         if (!home || key !== matchKey.current) {
           const results = await request("/gmail/matches");
@@ -3192,7 +3208,9 @@ function GmailReview({
         <Button soft disabled={busy} label="Cancel" on={() => ask(false)} />
       </>
     );
-  const items = pendingMail([...(report.incomplete ?? []), ...report.items], records);
+  const items = home || report.automation ? [] : pendingMail(
+    report.items.filter((item) => item.merchant && item.amount && item.received_at_ms), records,
+  );
   const groups = new Map<
     string,
     { item: MailItem; match: Ranked["matches"][number] }[]
@@ -3285,7 +3303,7 @@ function GmailReview({
           <T w={700} size={17}>Automatic updates · {report.automation ? "On" : "Off"}</T>
           <T size={13} c={gray}>
             Add new refund notices and link partial or full credits on each scan.
-            Review uncertain matches here or on Home.
+            Automatic tracking skips uncertain emails. Turn it off for manual review.
           </T>
           {confirmAuto && !report.automation ? (
             <>
@@ -3316,8 +3334,8 @@ function GmailReview({
       )}
       {report.synced_at && !items.length && (
         <T>
-          No new suggestions. Some formats or messages without clear amounts may
-          be missed.
+          {report.automation ? "Verified updates appear in your refunds and activity history."
+            : "No new confirmed notices. Emails without clear refund details are skipped."}
         </T>
       )}
 
@@ -3352,6 +3370,7 @@ function GmailReview({
                 ? "Match to saved refund"
                 : "New refund · save with selected credits"}
             </T>
+            {notice && <T c={gray}>Refund email · {mailTime(notice.received_at_ms)}</T>}
             <CreditGroup
               target={target}
               rows={rows}
@@ -3384,7 +3403,7 @@ function GmailReview({
           <View key={item.id} style={{ ...card, padding: 14, gap: 9 }}>
             <View style={between}>
               <T c={gray} size={12}>
-                {item.kind === "credit" ? "Possible credit" : "Refund notice"} · {dateLabel(item.date)}
+                {item.kind === "credit" ? "Possible credit" : "Refund notice"}
               </T>
               {home && (
                 <Pressable accessibilityRole="button" disabled={busy} hitSlop={8}
@@ -3394,17 +3413,18 @@ function GmailReview({
               )}
             </View>
             <T w={700} size={18}>
-              {item.merchant || "Unknown merchant"} ·{" "}
+              {item.merchant} ·{" "}
               {item.amount ? cash(paise(item.amount)) : "Check amount"}
             </T>
             <T size={12}>
+              Email received · {mailTime(item.received_at_ms)}{"\n"}
               {item.sender} {item.reference && " · " + item.reference}
             </T>
             {item.kind === "refund" ? (
               <>
                 <T c={gray}>
-                  {item.timeline || item.status}
-                  {item.due && " · Due " + item.due}
+                  {item.explicit_start ? "Initiated " + dateLabel(item.start) : "Refund reported"}
+                  {item.due && (item.due_estimated ? " · Estimated by " : " · Due ") + dateLabel(item.due)}
                 </T>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   {quick && (
@@ -3673,7 +3693,7 @@ function CreditGroup({
           >
             <T w={700}>
               {active ? "✓  " : "○  "}
-              {cash(paise(x.item.amount))} · {dateLabel(x.item.date)}
+              {cash(paise(x.item.amount))} · Email received {mailTime(x.item.received_at_ms)}
             </T>
             <T size={12}>
               {x.item.sender} · {x.item.reference}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pendingMail, homeQueue } from "./homeMail.ts";
+import { pendingMail, homeQueue, mailTime } from "./homeMail.ts";
 const notice = { kind: "refund", id: "notice", merchant: "PEPPER", reference: "402-881" };
 const payment = { kind: "credit", id: "payment", merchant: "PEPPER", reference: "UTR-123" };
 
@@ -20,4 +20,11 @@ test("one combined card for an order and two partial credits; unmatched mail rem
   const next = {...payment, id: "next", reference: "UTR-456"};
   const groups = new Map([[notice.id, [{item: payment}, {item: next}]]]);
   assert.deepEqual(homeQueue([notice, payment, next, other], groups), [{group: notice.id}, {message: other.id}]);
+});
+
+test("Gmail receipt follows the device timezone across midnight and never invents a time", () => {
+  const instant = "2026-12-25T18:35:44.123Z";
+  assert.match(mailTime(Date.parse(instant), "Asia/Kolkata"), /26 Dec 2026.*12:05 am/i);
+  assert.match(mailTime(instant, "America/New_York"), /25 Dec 2026.*1:35 pm/i);
+  for (const missing of [undefined, null, "", "2026-12-25", "invalid"]) assert.equal(mailTime(missing), "");
 });

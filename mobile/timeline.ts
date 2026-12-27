@@ -13,7 +13,7 @@ export function timeline(r: Refund) {
     .toISOString()
     .slice(0, 10);
   events.push({
-    label: r.initiated_on ? "Refund notice" : "Added to tracker",
+    label: r.initiated_on ? "Tracking start" : "Added to tracker",
     date: r.initiated_on || recorded,
     detail: r.reference || r.merchant,
   });

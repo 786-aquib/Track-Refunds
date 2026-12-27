@@ -2,6 +2,7 @@ import Papa from "papaparse";
 import type { Refund } from "./data";
 
 export type Credit = {
+  gmail_received_at?: string | null;
   source?: string | null;
   bank_reference: string;
   posted_on: string;
