@@ -48,6 +48,7 @@ class GmailTest(TestCase):
     def test_full_flow(self):
         owner = uuid4()
         urls = []
+        address = "demo@example.org"
 
         def google(req):
             urls.append(req.url.path)
@@ -69,7 +70,7 @@ class GmailTest(TestCase):
                 )
             self.assertEqual(req.headers["authorization"], "Bearer test-access")
             if path.endswith("/profile"):
-                return ok(emailAddress="demo@example.org")
+                return ok(emailAddress=address)
             if path.endswith("/messages"):
                 self.assertIn("after:", req.url.params["q"])
                 if "pageToken" not in req.url.params:
@@ -78,7 +79,7 @@ class GmailTest(TestCase):
             return ok(
                 **message(
                     credit if path.endswith("/b") else notice,
-                    31 * 86400 if path.endswith("/d") else 0,
+                    31 * 86400 if path.endswith("/d") else 60,
                 )
             )
 
@@ -142,9 +143,44 @@ class GmailTest(TestCase):
             self.assertEqual(
                 c.post(path + "monitor", json={"enabled": True}).status_code, 200
             )
-            gmail.poll()
+            # Exercise only this synthetic mailbox, even in a populated local DB.
+            gmail.scan(owner, automatic=True)
             self.assertEqual(sum(x.endswith("/messages/a") for x in urls), 1)
             self.assertTrue(c.get(path + "status").json()["monitoring"])
+            # A reconnect may renew the same mailbox, never silently switch it.
+            address = "other@example.org"
+            other = c.post(path + "connect", json={"platform": "native", "reconnect": True}).json()
+            location = c.get(other["url"], follow_redirects=False).headers["location"]
+            state = parse_qs(urlsplit(location).query)["state"][0]
+            page = c.get(path + "callback", params={"state": state, "code": "dummy"})
+            bad_pin = page.text.split("<h2>")[-1].split("<")[0]
+            self.assertEqual(c.post(path + "pair", json={"code": bad_pin}).status_code, 409)
+            address = "demo@example.org"
+            self.assertEqual(c.get(path + "status").json()["address"], address)
+            cancelled = c.post(path + "connect", json={"platform":"web","reconnect":True}).json()
+            location = c.get(cancelled["url"], follow_redirects=False).headers["location"]
+            cancelled_state = parse_qs(urlsplit(location).query)["state"][0]
+            denied = c.get(path + "callback", params={"state":cancelled_state, "error":"access_denied"})
+            self.assertIn("cancelled", denied.text)
+            self.assertEqual(c.get(path + "status").json()["items"], status["items"])
+            for platform, target in [
+                ("web", "https://backsy-refunds.vercel.app/gmail-return"),
+                ("native", "com.aquibmahmood.backsy://gmail"),
+            ]:
+                connection = c.post(path + "connect", json={
+                    "platform": platform, "reconnect": True,
+                }).json()
+                redirect = c.get(connection["url"], follow_redirects=False)
+                state = parse_qs(urlsplit(redirect.headers["location"]).query)["state"][0]
+                page = c.get(path + "callback", params={"state": state, "code": "dummy"})
+                pin = page.text.split("<h2>")[-1].split("<")[0]
+                self.assertIn(target + "#" + connection["flow"] + "." + pin, page.text)
+                self.assertNotIn("test-refresh", page.text)
+                self.assertEqual(c.post(path + "pair", json={"code": pin}).status_code, 200)
+                self.assertEqual(c.post(path + "pair", json={"code": pin}).status_code, 400)
+                after = c.get(path + "status").json()
+                self.assertTrue(after["monitoring"])
+                self.assertEqual(after["items"], status["items"])
             c.post(path + "dismiss", json={"id": status["items"][0]["id"]})
             self.assertEqual(len(c.get(path + "status").json()["items"]), 1)
             app.dependency_overrides[current_user] = lambda: uuid4()
@@ -165,3 +201,45 @@ class PrivacyTests(TestCase):
         now = gmail.DAYS + 100
         data = {"seen":{"old":99,"current":100},"items":[{"timestamp":99},{"timestamp":100}]}
         assert gmail.recent(data,now) == {"seen":{"current":100},"items":[{"timestamp":100}]}
+
+
+class IncrementalTest(TestCase):
+    def test_no_change_then_history_expiry(self):
+        calls = []
+
+        def google(req):
+            method = req.url.path.split("/")[-1]
+            calls.append(method)
+            if method == "history" and req.url.params["startHistoryId"] == "102":
+                return httpx.Response(404)
+            return httpx.Response(200, json=dict(historyId="102" if method == "history" else "101"))
+
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            before = mail_reader.discover(client, {})
+            self.assertEqual(calls, ["profile", "messages"])
+            unchanged = mail_reader.discover(client, before)
+            self.assertEqual(calls[2:], ["history"])
+            self.assertEqual(unchanged["history_id"], "102")
+            mail_reader.discover(client, unchanged)
+            self.assertEqual(calls[3:], ["history", "profile", "messages"])
+
+    def test_changed_mail_is_filtered_and_seen_ids_are_skipped(self):
+        calls = []
+
+        def google(req):
+            method = req.url.path.split("/")[-1]
+            calls.append(method)
+            return httpx.Response(200, json={
+                "history": {"history": [{"id": "12"}]},
+                "profile": {"historyId": "12"},
+                "messages": {"messages": [{"id": "old"}, {"id": "new"}]},
+                "new": message(credit, 60),
+            }[method])
+
+        now = int(time.time())
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            result = mail_reader.discover(client, dict(
+                seen={"old": now}, history_id="10", full_check=now))
+        self.assertEqual(calls, ["history", "profile", "messages", "new"])
+        self.assertEqual(result["read"], 1)
+        self.assertEqual(result["history_id"], "12")

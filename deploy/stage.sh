@@ -18,6 +18,7 @@ export EXPO_NO_DOTENV=1 EXPO_PUBLIC_DEMO=true EXPO_PUBLIC_SUPABASE_URL=https://d
 npx expo export --platform web --output-dir ../.local/site/public --max-workers 3 --clear
 cd ..
 mv "$site/public/index.html" "$site/public/demo.html"
+cp deploy/gmail-return.{html,js} "$site/public/"
 cp deploy/landing.html "$site/public/index.html"
 backend/.venv/bin/python deploy/stage-reset.py
 backend/.venv/bin/python deploy/stage-app.py

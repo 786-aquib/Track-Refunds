@@ -6,7 +6,9 @@
       "favicon": "./assets/icon.png"
     },
     "slug": "backsy",
-    "version": "1.0.0-beta.6",
+    "scheme": "com.aquibmahmood.backsy",
+    "ios": { "bundleIdentifier": "com.aquibmahmood.backsy" },
+    "version": "1.0.0-beta.7",
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-secure-store",
@@ -24,7 +26,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.aquibmahmood.backsy",
-      "versionCode": 6,
+      "versionCode": 7,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",

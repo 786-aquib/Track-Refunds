@@ -1,3 +1,4 @@
+import { returnedPin } from "./gmailReturn";
 import { PolicyLinks, removal, connections, contact } from "./Privacy";
 import { remember, cached, configurePreview, previewEnabled } from "./cache";
 import type { Snapshot } from "./snapshot";
@@ -2591,6 +2592,7 @@ type MailItem = {
   status: string;
 };
 type MailReport = {
+  reconnect?: boolean;
   configured: boolean;
   connected: boolean;
   address: string;
@@ -2637,7 +2639,7 @@ function GmailReview({
         if (id !== sequence.current) return;
         setRanked(results);
       } else setRanked([]);
-      if (next.connected) setPending(false);
+
       setProblem("");
     } catch {
       if (id === sequence.current)
@@ -2653,11 +2655,11 @@ function GmailReview({
       () => {
         if (
           AppState.currentState === "active" &&
-          (pending || report?.monitoring)
+          (!pending && report?.monitoring)
         )
           refresh();
       },
-      pending ? 4000 : 60000,
+      60000,
     );
     return () => {
       listener.remove();
@@ -2699,6 +2701,150 @@ function GmailReview({
       />
     </View>
   );
+  const [autoCheck, setAutoCheck] = useState(false);
+  const [phase, setPhase] = useState("");
+  const [fallbackCode, showCode] = useState(false);
+  const stop = useRef<() => void>(() => {});
+  const pairing = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stop.current();
+    };
+  }, []);
+
+  async function complete(code: string, channel?: BroadcastChannel) {
+    if (!mounted.current || pairing.current || !/^\d{8}$/.test(code)) return;
+    pairing.current = true;
+    setProblem("");
+    setPhase("Connecting Gmail…");
+    try {
+      await request("/gmail/pair", { code });
+      if (!mounted.current) return;
+      if (channel) {
+        try { channel.postMessage("paired"); } catch { /* Tab already closed. */ }
+      }
+      setPending(false);
+      setPin("");
+      setPhase("Checking the last 30 days…");
+      await request("/gmail/scan", {});
+      if (mounted.current && autoCheck && !report?.connected) {
+        await request("/gmail/monitor", { enabled: true });
+      }
+    } catch (e) {
+      if (!mounted.current) return;
+      await refresh();
+      setProblem(e instanceof Error ? e.message : "Try connecting again.");
+      return;
+    } finally {
+      stop.current();
+      setPending(false);
+      setPhase("");
+      pairing.current = false;
+    }
+    if (mounted.current) await refresh();
+  }
+
+  function begin() {
+    if (busy || pairing.current) return;
+    stop.current();
+    setPending(false);
+    setPin("");
+    showCode(false);
+    setProblem("");
+    const web = Platform.OS === "web";
+    const tab = web ? window.open("about:blank", "_blank") : null;
+    if (web && !tab) {
+      setProblem("Allow pop-ups for Backsy, then try again.");
+      return;
+    }
+    if (tab) tab.opener = null;
+    let stopped = false;
+    let channel: BroadcastChannel | undefined;
+    let listener: { remove: () => void } | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    stop.current = () => {
+      stopped = true;
+      channel?.close();
+      listener?.remove();
+      clearTimeout(expiry);
+    };
+    run(async () => {
+      try {
+        const { url, flow } = await request("/gmail/connect", {
+          platform: web ? "web" : "native",
+          reconnect: !!report?.connected,
+        });
+        if (stopped) { tab?.close(); return; }
+        if (flow && web && typeof BroadcastChannel !== "undefined") {
+          channel = new BroadcastChannel("backsy-" + flow);
+          channel.onmessage = ({ data }) => {
+            if (!stopped && typeof data === "string") void complete(data, channel);
+          };
+        } else if (flow && !web) {
+          listener = Linking.addEventListener("url", ({ url }) => {
+            const code = returnedPin(url, flow);
+            if (code && !stopped) void complete(code);
+          });
+        } else showCode(true);
+        setPending(true);
+        expiry = setTimeout(() => {
+          if (stopped || pairing.current) return;
+          stop.current();
+          setPending(false);
+          setProblem("Connection expired. Try again.");
+        }, 600000);
+        if (tab) tab.location.replace(url);
+        else await Linking.openURL(url);
+      } catch (error) {
+        tab?.close();
+        stop.current();
+        setPending(false);
+        throw error;
+      }
+    });
+  }
+
+  const connection = (
+    <>
+      {!pending && !report?.connected && (
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: autoCheck }}
+          onPress={() => setAutoCheck(!autoCheck)}
+          style={{ ...card, padding: 14, gap: 4 }}
+        >
+          <T w={700}>{autoCheck ? "☑" : "☐"} Check for new refunds automatically</T>
+          <T size={13} c={gray}>Optional. About every 15 minutes while the server is awake, even after sign-out. Pause anytime.</T>
+        </Pressable>
+      )}
+      <Button
+        disabled={busy}
+        on={begin}
+        label={pending ? "Restart Google sign-in" : report?.connected
+          ? "Reconnect Gmail" : "Connect Gmail · Test users"}
+      />
+      {pending && (
+        <>
+          <T>Finish in Google. Backsy will check the last 30 days when you return.</T>
+          {!fallbackCode ? (
+            <Button soft label="Enter a code instead" on={() => showCode(true)} />
+          ) : (
+            <>
+              <TextInput accessibilityLabel="Google pairing code" placeholder="8-digit code from browser"
+                keyboardType="number-pad" maxLength={8} value={pin} onChangeText={setPin}
+                style={{ padding: 14, borderRadius: 12, borderWidth: 1, borderColor: gray, fontSize: 17 }} />
+              <Button disabled={busy || !/^\d{8}$/.test(pin)} label="Confirm connection" on={() => void complete(pin)} />
+            </>
+          )}
+          <Button soft label="Cancel" on={() => { stop.current(); setPending(false); setPin(""); }} />
+        </>
+      )}
+    </>
+  );
+  if (phase) return <Progress label={phase} />;
   if (!report)
     return (
       <>
@@ -2720,7 +2866,7 @@ function GmailReview({
           Find refunds in your inbox
         </T>
         <T>
-          Connect Gmail, then scan the last 30 days for refund notices and
+          Connect Gmail to automatically check the last 30 days for refund notices and
           possible bank credits.
         </T>
         <T c={gray}>
@@ -2744,62 +2890,18 @@ function GmailReview({
             Inbox sync is unavailable. You can still import individual emails.
           </T>
         ) : (
-          <Button
-            disabled={busy}
-            label={
-              pending ? "Restart Google sign-in" : "Connect Gmail · Test users"
-            }
-            on={() =>
-              run(async () => {
-                const tab =
-                  Platform.OS === "web"
-                    ? window.open("about:blank", "_blank")
-                    : null;
-                if (tab) tab.opener = null;
-                let url;
-                try {
-                  ({ url } = await request("/gmail/connect", {}));
-                } catch (e) {
-                  tab?.close();
-                  throw e;
-                }
-                setPin("");
-                setPending(true);
-                if (tab) tab.location.replace(url);
-                else await Linking.openURL(url);
-              })
-            }
-          />
-        )}
-        {pending && (
-          <>
-            <T>
-              Complete consent in the browser and return here. Only connect an
-              account you own.
-            </T>
-            <TextInput
-              accessibilityLabel="Google pairing code"
-              placeholder="8-digit code from browser"
-              keyboardType="number-pad"
-              maxLength={8}
-              value={pin}
-              onChangeText={setPin}
-              style={{
-                padding: 14,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: gray,
-                fontSize: 17,
-              }}
-            />
-            <Button
-              disabled={busy || pin.length !== 8}
-              label="Confirm connection"
-              on={() => action("pair", { code: pin })}
-            />
-          </>
+          connection
         )}
         {!!problem && <T>{problem}</T>}
+      </>
+    );
+  if ((report.reconnect || pending) && !disconnect)
+    return (
+      <>
+        <T>Reconnect {report.address} to resume scans. Your saved refunds stay in place.</T>
+        {connection}
+        {!!problem && <T>{problem}</T>}
+        {!pending && <Button soft label="Disconnect Gmail" on={() => ask(true)} />}
       </>
     );
   if (clearing)

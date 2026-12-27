@@ -6,6 +6,7 @@ import json
 import logging
 import secrets
 from time import time
+from typing import Literal
 from uuid import UUID, uuid4
 
 from authlib.integrations.httpx_client import OAuth2Client
@@ -79,22 +80,30 @@ def oauth():
     )
 
 
+class Connect(Input):
+    platform: Literal["native", "web", "manual"] = "manual"
+    reconnect: bool = False
+
+
 @router.post("/connect")
-def connect(owner: Owner):
+def connect(owner: Owner, body: Connect = Connect()):
     vault()
+    flow = uuid4().hex
     with engine.begin() as db:
-        if db.scalar(text("SELECT 1 FROM gmail_links WHERE user_id=:u"), dict(u=owner)):
-            raise HTTPException(409, "Disconnect the existing inbox first.")
-        db.execute(
-            text("DELETE FROM gmail_auth WHERE user_id=:u OR expires<now()"),
-            dict(u=owner),
-        )
+        link = db.scalar(text("SELECT connection_id FROM gmail_links WHERE user_id=:u"),
+                         dict(u=owner))
+        if bool(link) != body.reconnect:
+            raise HTTPException(409, "Gmail connection changed. Refresh and try again.")
+        options = dict(platform=body.platform, flow=flow, link=str(link) if link else None)
+        db.execute(text("DELETE FROM gmail_auth WHERE user_id=:u OR expires<now()"),
+                   dict(u=owner))
         ticket = db.scalar(
-            text("INSERT INTO gmail_auth(user_id) VALUES(:u) RETURNING ticket"),
-            dict(u=owner),
+            text("INSERT INTO gmail_auth(user_id,challenge) VALUES(:u,:c) RETURNING ticket"),
+            dict(u=owner, c=seal(options)),
         )
-    route = "notice" if settings.gmail_origin.startswith("https://") else "start"
-    return {"url": f"{settings.gmail_origin}/api/v1/gmail/{route}?ticket={ticket}"}
+    # The new app shows the full disclosure before opening Google.
+    route = "notice" if body.platform == "manual" and settings.gmail_origin.startswith("https://") else "start"
+    return {"url": f"{settings.gmail_origin}/api/v1/gmail/{route}?ticket={ticket}", "flow": flow}
 
 
 @router.get("/notice")
@@ -123,10 +132,13 @@ def start(ticket: UUID):
     state = uuid4()
     browser = secrets.token_urlsafe(32)
     with engine.begin() as db:
+        saved = db.scalar(text("""SELECT challenge FROM gmail_auth
+            WHERE ticket=:t AND expires>now() AND state IS NULL FOR UPDATE"""), dict(t=ticket))
+        options = read(saved) if saved else {}
         updated = db.scalar(
             text("""UPDATE gmail_auth SET state=:s,challenge=:c
         WHERE ticket=:t AND expires>now() AND state IS NULL RETURNING user_id"""),
-            dict(t=ticket, s=state, c=seal([verifier, browser])),
+            dict(t=ticket, s=state, c=seal([verifier, browser, options])),
         )
         if not updated:
             raise HTTPException(400, "Link expired. Connect again from Backsy.")
@@ -162,6 +174,23 @@ def finish(message):
     return result
 
 
+def handoff(options, pin):
+    # No Google credentials or email addresses travel through the app link.
+    web = options["platform"] == "web"
+    base = "https://backsy-refunds.vercel.app/gmail-return" if web else "com.aquibmahmood.backsy://gmail"
+    url = f"{base}#{options['flow']}.{pin}"
+    nonce = secrets.token_hex(16)
+    result = finish(
+        f'<p>Returning to Backsy…</p><a href="{url}">Open Backsy</a>'
+        f'<p>If the app did not open, enter this code within ten minutes. Never share it.</p><h2>{pin}</h2>'
+        f'<script nonce="{nonce}">location.replace({json.dumps(url)})</script>'
+    )
+    result.headers["Content-Security-Policy"] = (
+        f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; frame-ancestors 'none'"
+    )
+    return result
+
+
 @router.get("/callback")
 def callback(request: Request, state: str = "", code: str = ""):
     failure = "Gmail connection was cancelled or expired. Return to Backsy and try again."
@@ -175,7 +204,8 @@ def callback(request: Request, state: str = "", code: str = ""):
             ).first()
             if not row:
                 return finish(failure)
-            verifier, cookie = read(row.challenge)
+            verifier, cookie, *extra = read(row.challenge)
+            options = extra[0] if extra else {}
             if not secrets.compare_digest(cookie, request.cookies.get(COOKIE, "")):
                 return finish(failure)
             db.execute(
@@ -209,10 +239,12 @@ def callback(request: Request, state: str = "", code: str = ""):
                 dict(
                     u=row.user_id,
                     c=seal(
-                        dict(pin=pin, address=address, refresh=token["refresh_token"])
+                        dict(pin=pin, address=address, refresh=token["refresh_token"], link=options.get("link"))
                     ),
                 ),
             )
+        if options.get("platform") in ("web", "native"):
+            return handoff(options, pin)
         return finish(
             f"Return to your own Backsy app and enter this code within 10 minutes. Never share it.<h2>{pin}</h2>"
         )
@@ -238,10 +270,21 @@ def pair(owner: Owner, body: Pair):
         if isinstance(data, dict) and "pin" in data:
             db.execute(text("DELETE FROM gmail_auth WHERE user_id=:u"), dict(u=owner))
             if secrets.compare_digest(data.pop("pin").encode(), body.code.encode()):
-                db.execute(
-                    text("INSERT INTO gmail_links(user_id,secret) VALUES (:u,:secret)"),
-                    dict(u=owner, secret=seal(data)),
-                )
+                previous = data.pop("link", None)
+                if previous:
+                    link = db.execute(text("""SELECT secret FROM gmail_links
+                        WHERE user_id=:u AND connection_id=:id FOR UPDATE"""),
+                        dict(u=owner, id=UUID(previous))).first()
+                    if not link or read(link.secret)["address"].casefold() != data["address"].casefold():
+                        raise HTTPException(409, "Select the originally connected Gmail address.")
+                    db.execute(text("""UPDATE gmail_links SET secret=:secret, problem=NULL,
+                        next_scan=now()+interval '15 minutes' WHERE user_id=:u"""),
+                        dict(u=owner, secret=seal(data)))
+                else:
+                    db.execute(
+                        text("INSERT INTO gmail_links(user_id,secret) VALUES (:u,:secret)"),
+                        dict(u=owner, secret=seal(data)),
+                    )
                 return {"ok": True}
     raise HTTPException(400, "Incorrect or expired code. Restart Google sign-in.")
 
@@ -303,6 +346,7 @@ def status(owner: Owner, response: Response):
         monitoring=link.monitoring,
         synced_at=link.synced_at,
         problem=link.problem,
+        reconnect=bool(link.problem and link.problem.startswith("Google access expired")),
         more=report.get("more", False),
         count=len(report.get("seen", {})),
         items=[i for i in report.get("items", []) if i["timestamp"] >= time() - DAYS],
@@ -337,7 +381,7 @@ def scan(owner, automatic=False):
         except Exception as exc:
             problem = "Gmail sync failed. Retry or reconnect if access expired."
             if getattr(exc, "error", None) == "invalid_grant":
-                problem = "Google access expired. Disconnect and reconnect Gmail."
+                problem = "Google access expired. Reconnect Gmail to resume scans."
             log.warning("Gmail sync failed (%s)", type(exc).__name__)
         db.execute(
             text(
@@ -404,6 +448,7 @@ def poll():
         owners = db.scalars(
             text("""UPDATE gmail_links SET next_scan=now()+interval '15 minutes'
             WHERE user_id IN (SELECT user_id FROM gmail_links WHERE monitoring AND next_scan<=now()
+            AND (problem IS NULL OR problem NOT LIKE 'Google access expired%')
             ORDER BY next_scan LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING user_id""")
         ).all()
     for owner in owners:

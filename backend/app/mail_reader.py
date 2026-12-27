@@ -147,6 +147,22 @@ def discover(client, previous, now=None):
     cutoff = now - DAYS
     seen = {k: v for k, v in previous.get("seen", {}).items() if v >= cutoff}
     items = [i for i in previous.get("items", []) if i["timestamp"] >= cutoff]
+    # History is only a change signal. Never fetch bodies for unrelated mail.
+    # Capture the watermark before searching so concurrent arrivals are replayed.
+    cursor = previous.get("history_id")
+    checked = previous.get("full_check", 0)
+    if cursor and not previous.get("more") and now - checked < 86400:
+        delta = client.get(API + "/history", params={
+            "startHistoryId": cursor, "maxResults": 1,
+            "fields": "historyId,history(id),nextPageToken",
+        })
+        if delta.status_code != 404:
+            changes = delta.raise_for_status().json()
+            if not changes.get("history") and not changes.get("nextPageToken"):
+                return dict(seen=seen, items=items, more=False, read=0,
+                            history_id=changes.get("historyId", cursor), full_check=checked)
+    profile = client.get(API + "/profile", params={"fields": "historyId"})
+    watermark = profile.raise_for_status().json().get("historyId")
     params = {
         "q": f"after:{cutoff} before:{now + 1} {QUERY}",
         "maxResults": 500,
@@ -206,4 +222,6 @@ def discover(client, previous, now=None):
         items=sorted(items, key=lambda x: -x["timestamp"]),
         more=more,
         read=read,
+        history_id=watermark,
+        full_check=now,
     )

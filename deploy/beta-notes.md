@@ -4,8 +4,10 @@ In Profile → Privacy & data you can manage Gmail, disable the saved dashboard 
 
 Import an individual email or screenshot without connecting Gmail. Automatic Gmail access is limited to approved Google testers.
 
+Gmail discovery supports automatic return after consent, an initial 30-day scan, and optional monitoring. Keep the app open during sign-in. Use the browser code if automatic return is unavailable.
+
 ### Try it
-1. Download the attached **Backsy-1.0.0-beta.6.apk** on your Android phone. The source archives are for developers.
+1. Download the attached **Backsy-1.0.0-beta.7.apk** on your Android phone. The source archives are for developers.
 2. Open the APK. If Android asks, allow installation for the app that opened this file only if you trust this release. Turn that permission off again after installing.
 3. Sign in or create an account, then add a fictional refund. Record ₹750 received against a ₹2,000 refund and check that ₹1,250 remains outstanding.
 

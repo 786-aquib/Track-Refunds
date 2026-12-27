@@ -135,7 +135,7 @@ Set GMAIL_ORIGIN to the public HTTPS API origin without a trailing slash. Regist
 
 Run the migrations through 006_gmail. Configure a Google web OAuth client with Gmail API enabled, a testing audience and the gmail.readonly scope. Register `http://127.0.0.1:8000/api/v1/gmail/callback`. Set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and a stable Fernet GMAIL_ENCRYPTION_KEY in the private backend environment. Run uvicorn with --no-access-log. Loopback works in the iOS simulator on the API host.
 
-Open Import → Gmail discovery → Connect Gmail. Approve access with a registered tester account. Enter the browser's one-time code in the initiating app within ten minutes. Choose Scan last 30 days. Review dates, amounts and references against your bank before confirming any credit. Local parsing can miss unfamiliar formats. Repeat the scan if more matches remain. Optional 15-minute monitoring requires a running server.
+Open Import → Gmail discovery → Connect Gmail. Approve access with a registered tester account. The new Android and iOS builds receive a flow-specific return link. The hosted browser version receives a message from /gmail-return in a separate tab. Keep Gmail discovery open. If automatic return fails, choose Enter a code instead and use the browser’s code within ten minutes. After pairing, a scan starts automatically. Older builds retain manual pairing and scanning. Review dates, amounts and references against your bank before confirming any credit. Local parsing can miss unfamiliar formats. Repeat the scan if more matches remain. Optional 15-minute monitoring requires a running server.
 
 Google grants mailbox-wide read access. The app searches for matching messages and processes bodies in memory without Gemini. Credentials and review details are encrypted in PostgreSQL. Disconnect removes the local connection and review cache, preserving saved ledger entries. Manage Google-side access separately at https://myaccount.google.com/connections.
 
@@ -180,3 +180,7 @@ A connected user can pause monitoring, clear the encrypted review and checked ID
 - Test public pages with `backend/.venv/bin/python -m unittest deploy.test_policies`. Build them as part of `bash deploy/stage.sh`.
 
 For a deletion request, acknowledge receipt privately. Verify the owner using a separate confirmation sent to the registered address. Never request credentials or codes. If the sender cannot verify ownership, do not disclose whether an account exists. Keep requests pending until an authorized removal process is available and verified. Explain delays, distinguish original messages and device exports from cloud records, and only confirm completion after the login and all associated active records are gone. Keep sensitive requests out of public issue trackers.
+
+### Gmail return setup
+
+Stage the web return page before enabling the new backend. The hosted web return URL is fixed to https://backsy-refunds.vercel.app/gmail-return. Build fresh native binaries for the com.aquibmahmood.backsy scheme. Expo Go cannot register it. Test on a clean install, using an approved account. Confirm that denying consent creates no link, approving starts the first scan, monitoring remains off unless selected, and reconnecting preserves existing suggestions. Google must approve public Gmail access separately.
