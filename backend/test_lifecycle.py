@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from time import time
 from unittest import TestCase
 from unittest.mock import patch
@@ -40,7 +40,8 @@ class LifecycleTest(TestCase):
             patch.object(gmail, "engine", engine),
             patch.object(reconcile, "start_trace", return_value=None),
             patch.object(reconcile, "embed", side_effect=FileNotFoundError),
-            TestClient(app) as c,
+            # Do not launch polling workers on this single rollback-only connection.
+            closing(TestClient(app)) as c,
         ):
             db.begin()
 
