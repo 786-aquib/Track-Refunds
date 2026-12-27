@@ -1,4 +1,5 @@
 """Per-process safeguards. No request content or identities in telemetry."""
+import os
 from collections import Counter, OrderedDict
 from secrets import compare_digest
 from threading import Lock
@@ -11,7 +12,6 @@ from sqlalchemy import text
 from app.db import settings, engine
 
 lock = Lock()
-import os
 counts = Counter({"merchant_lite.enabled": int(os.getenv("GMAIL_LITE_SHADOW","1") == "1")})
 windows = OrderedDict()
 
@@ -70,5 +70,11 @@ def metrics(request: Request):
             (SELECT count(*) FROM push_jobs WHERE attempts>1) AS push_retries,
             (SELECT count(*) FROM push_jobs WHERE due<now()-interval '5 minutes') AS push_overdue
             FROM gmail_links""")).mappings().one()
+        from app.mail_jobs import enabled
+        queue = dict(queue)
+        if enabled():
+            queue.update(db.execute(text("""SELECT count(*) FILTER (WHERE attempts<6) AS mail_pending,
+                count(*) FILTER (WHERE attempts=6) AS mail_failed,
+                count(*) FILTER (WHERE attempts BETWEEN 1 AND 5) AS mail_retries FROM mail_jobs""")).mappings().one())
     with lock:
-        return {"process": dict(counts), "queue": dict(queue)}
+        return {"process": dict(counts), "queue": queue}

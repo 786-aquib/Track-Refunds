@@ -31,7 +31,10 @@ def authenticated_sender(headers, domain):
 
 
 def eligible_message(headers, body, domain, merchant, credit):
-    if not authenticated_sender(headers, domain):
+    from app import mail_jobs, refund_evidence
+    if mail_jobs.enabled():
+        body=re.sub(r"(?i)\b(?:please )?do not reply[.!]?\s*$","",body)
+    if refund_evidence.FUTURE.search(body) or not authenticated_sender(headers, domain):
         return False
     if re.search(r"\b(?:forwarded message|original message)\b|^\s*(?:re|fwd?):", body, re.I):
         return False
@@ -41,21 +44,25 @@ def eligible_message(headers, body, domain, merchant, credit):
         return False
     amounts = re.findall(r"(?:₹|\bINR|\bRs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)", body, re.I)
     if len({a.replace(",", "") for a in amounts}) != 1:
-        return False
+        contextual=refund_evidence.amounts(body) if mail_jobs.enabled() and not credit else None
+        if not contextual or contextual['currency']!='INR' or not contextual['purchase_minor']:
+            return False
     ids = re.findall(r"\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*#?((?=[\w/-]*\d)[\w/-]{4,100})", body, re.I)
     if len({v.upper() for v in ids}) != 1:
         return False
     if credit:
         return (domain in BANKS
-                and bool(re.search(r"\b(?:UTR|RRN|ARN)\b", body, re.I)) and merchant.casefold() in STORES.values()
+                and bool(re.search(r"\b(?:UTR|RRN|ARN)\b", body, re.I)) and (mail_jobs.enabled() or merchant.casefold() in STORES.values())
                 and bool(re.search(r"\brefund\b", body, re.I))
                 and bool(re.search(r"(?:₹|\bINR|\bRs\.?)\s*[\d,.]+\s+(?:(?:has been|was|is) )?credited\b", body, re.I))
                 and len(re.findall(r"\b(?:UTR|RRN|ARN|ref(?:erence)?|txn)\b", body, re.I)) == 1)
-    return (STORES.get(domain) == merchant.casefold()
-            and bool(re.search(r"\b(?:issued|initiated|processed)\b", body, re.I)))
+    action = re.search(r"\b(?:issued|initiated|processed)\b", body, re.I)
+    if mail_jobs.enabled() and not action:
+        action = re.search(r"\brefunded\b", body, re.I)
+    return STORES.get(domain) == merchant.casefold() and bool(action)
 
 
-def apply(db, owner, items, since):
+def apply(db, owner, items, since, *, require_origin=False):
     if not since:
         return 0
     applied = 0
@@ -97,6 +104,11 @@ def apply(db, owner, items, since):
             if len(matches) != 1:
                 continue
             row = matches[0]
+            if require_origin and not db.scalar(text("""SELECT 1 FROM refund_activity
+                    WHERE user_id=:u AND refund_id=:rid AND kind='created' AND reference=:origin
+                      AND undone_at IS NULL AND gmail_received_at<=:received"""),
+                    dict(**params,rid=row.id,origin="order:"+order)):
+                continue
             balance = row.expected_paise - row.received_paise - params["amt"]
             if (row.merchant.casefold() != i["merchant"].casefold() or not row.initiated_on
                     or row.initiated_on > params["day"] or row.manual_log or balance < 0):
@@ -132,6 +144,9 @@ def preference(body: Preference, owner: ledger.Owner):
             WHERE user_id=:u"""), dict(enabled=body.enabled, u=owner))
         if not result.rowcount:
             raise HTTPException(409, "Connect Gmail first.")
+        if not body.enabled:
+            from app.mail_jobs import clear
+            clear(db,owner)
     return {"enabled": body.enabled}
 
 

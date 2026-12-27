@@ -37,8 +37,11 @@ def health():
 
 @app.get("/capabilities")
 def capabilities():
+    import os
+    from app import mail_jobs
     from app.extract import screenshot_available
     return {
+        "gmail_parser": ("v16" if os.getenv("GMAIL_V16") == "1" else "v14") if mail_jobs.enabled() else "legacy",
         "gemini_configured": bool(settings.google_api_key),
         "gmail_configured": gmail.configured(),
         "screenshot_reader": screenshot_available(),
