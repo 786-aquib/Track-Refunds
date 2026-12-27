@@ -19,3 +19,18 @@ Set OPS_METRICS_TOKEN to a unique random server secret of at least 32 bytes. Use
 Run `backend/.venv/bin/python deploy/check-live.py` from the repository root for an on-demand production check. The script checks the real deployment with a private operator token, follows no redirects and returns a nonzero exit code on failure. Keep the token outside source control.
 
 Firebase Spark project backsy-3e4a2 has Android and iOS registrations for com.aquibmahmood.backsy. Both app configuration files are local and ignored. Expo project aquib08s-team/backsy is linked in app.json. Only enable EXPO_PUBLIC_PUSH_ANDROID or EXPO_PUBLIC_PUSH_IOS after their respective providers are ready. Remote push provisioning is paused. The workspace offers account-wide robot roles, which exceed the approved project-only access. No Expo token or messaging service-account key has been provisioned.
+
+## Android over-the-air releases
+
+Beta 11 and later check the Backsy Expo production channel on cold start. The bundled app starts without waiting for the network. A compatible download takes effect on a subsequent cold start. The iPhone web app still uses Vercel.
+
+For JavaScript and asset changes, run these commands from the repository root with mobile dependencies installed, the backend virtual environment available, mobile/.env.local configured with the Supabase public settings, and the Expo CLI signed into the Backsy team. Review the tests, commit the intended changes and ensure the matching APK tag is available before publishing.
+
+```sh
+backend/.venv/bin/python deploy/android-update.py
+backend/.venv/bin/python deploy/android-update.py --publish "Describe the Android change"
+```
+
+The first command only builds and validates. The second publishes the checked Android bundle to production. A Git push alone does not publish. To revert a faulty update, republish a known-good compatible update through the Expo dashboard. Check the active update and runtime on an emulator before announcing a release.
+
+For native changes (including Expo SDK, native modules, permissions or build configuration), increment the app version and Android versionCode, regenerate the native project and publish a newly signed APK. Tag the source commit v followed by the app version. The appVersion policy uses that version as the compatibility boundary. The script checks tracked build inputs as an extra precaution. Do not reuse an app version across incompatible builds.

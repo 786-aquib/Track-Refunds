@@ -1,4 +1,4 @@
-Beta 10 brings Gmail suggestions to Home. Track new refunds, review partial or full payments, and enable automatic updates for verified matches. Install over beta 9 to keep your data. Gmail scans do not send mail to Gemini.
+Install Beta 11 over Beta 10 to enable automatic updates. Backsy downloads compatible fixes in the background on startup and applies them on a later cold launch. Changes to native code or permissions still require an APK update.
 
 Backsy is a personal refund tracker for Android. This is an early test build distributed directly, outside Google Play.
 
@@ -11,7 +11,7 @@ Gmail discovery supports automatic return after consent, an initial 30-day scan,
 Optional automatic updates can track new refunds and matching credits. Review or undo changes in your activity history. Remote push alerts remain off.
 
 ### Try it
-1. Download the attached **Backsy-1.0.0-beta.10.apk** on your Android phone. The source archives are for developers.
+1. Download the attached **Backsy-1.0.0-beta.11.apk** on your Android phone. The source archives are for developers.
 2. Open the APK. If Android asks, allow installation for the app that opened this file only if you trust this release. Turn that permission off again after installing.
 3. Sign in or create an account, then add a fictional refund. Record ₹750 received against a ₹2,000 refund and check that ₹1,250 remains outstanding.
 

@@ -10,7 +10,15 @@
     "extra": { "eas": { "projectId": "26045e97-f878-417f-9a81-5bfa8df645b8" } },
     "scheme": "com.aquibmahmood.backsy",
     "ios": { "bundleIdentifier": "com.aquibmahmood.backsy" },
-    "version": "1.0.0-beta.10",
+    "version": "1.0.0-beta.11",
+    "runtimeVersion": { "policy": "appVersion" },
+    "updates": {
+      "enabled": true,
+      "url": "https://u.expo.dev/26045e97-f878-417f-9a81-5bfa8df645b8",
+      "requestHeaders": { "expo-channel-name": "production" },
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-secure-store",
@@ -28,7 +36,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.aquibmahmood.backsy",
-      "versionCode": 10,
+      "versionCode": 11,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
