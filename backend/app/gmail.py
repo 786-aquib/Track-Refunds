@@ -16,7 +16,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 from sqlalchemy import text
 
 from app.db import settings, engine
-from app import automation, push
+from app import automation, push, mail_jobs
 from app.ledger import Owner, Input
 from app.mail_reader import discover, API, DAYS
 
@@ -330,6 +330,7 @@ def clear_review(owner: Owner):
         db.execute(text("""UPDATE gmail_links SET monitoring=false,automate_after=NULL,report=NULL,
                    problem=NULL,synced_at=NULL,sync_lease=NULL,lease_until=NULL,failures=0
                    WHERE user_id=:u"""), dict(u=owner))
+        mail_jobs.clear(db,owner)
         db.execute(text("""DELETE FROM push_jobs USING push_devices d
             WHERE push_jobs.digest=d.digest AND d.user_id=:u"""), dict(u=owner))
     return {"ok": True}
@@ -421,6 +422,11 @@ def scan(owner, automatic=False, lease=None):
         failures = min(link.failures + 1, 8) if problem else 0
         delay = min(3600, 60 * 2 ** failures) if problem else 900
         if not problem:
+            if mail_jobs.enabled():
+                events=report.pop("_events",[])
+                if link.automate_after:
+                    mail_jobs.enqueue(db,link,events,seal,not report.get("more"))
+                delay=15 if report.get('more') else (120 if report.get('read') or not automatic else 900)
             if not link.automate_after and any(i["id"] not in known for i in report["items"]):
                 push.enqueue(db, owner)
             db.execute(
@@ -429,7 +435,7 @@ def scan(owner, automatic=False, lease=None):
                 ),
                 dict(u=owner, r=seal(report), s=seal(secret)),
             )
-            if link.automate_after and not report.get("more"):
+            if not mail_jobs.enabled() and link.automate_after and not report.get("more"):
                 try:
                     with db.begin_nested():
                         if automation.apply(db, owner, report["items"], link.automate_after):
@@ -516,6 +522,7 @@ async def loop():
 def maintain():
     with engine.begin() as db:
         db.execute(text("DELETE FROM gmail_auth WHERE expires<=now()"))
+        db.execute(text("DELETE FROM mail_events WHERE received_at<now()-interval '30 days'"))
     expire_reviews()
 
 
@@ -533,6 +540,8 @@ async def lifespan(app):
     workers = [asyncio.create_task(push.loop())]
     if configured():
         workers.append(asyncio.create_task(maintenance()))
+        if mail_jobs.enabled():
+            workers.append(asyncio.create_task(mail_jobs.loop(engine,read)))
         workers.extend(asyncio.create_task(loop()) for _ in range(WORKERS))
     try:
         yield

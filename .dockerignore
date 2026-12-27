@@ -8,3 +8,8 @@
 !backend/examples/sample-statement.pdf
 !.local/minilm/model.onnx
 !.local/minilm/tokenizer.json
+!backend/app/mail_weights.npz
+!backend/app/merchant-lite.npz
+
+!backend/app/merchant-v9.npz
+!backend/app/refund_student.npy

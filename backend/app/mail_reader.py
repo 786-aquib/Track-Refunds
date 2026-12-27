@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from app.extract import local
+from app import mail_jobs, refund_evidence
 from app.automation import STORES, eligible_message
 from app.deadlines import estimate
 from fastapi import HTTPException
@@ -116,7 +117,7 @@ UNCERTAIN = re.compile(
 
 
 def evidence(text, amount, merchant, credit, reference):
-    if not amount or not merchant or UNCERTAIN.search(text):
+    if not amount or not merchant or UNCERTAIN.search(text) or refund_evidence.FUTURE.search(text):
         return False
     if len({v.upper() for v in ORDER.findall(text)}) > 1:
         return False
@@ -145,6 +146,32 @@ def classify(message, *, missed_only=False):
     domain = parseaddr(headers.get("from", ""))[1].split("@")[-1].lower()[:120]
     subject, body = headers.get("subject", ""), content(payload)
     text = subject + " " + body
+    result = _classify(message, missed_only, payload, domain, subject, body, text)
+    import os
+    if os.getenv("GMAIL_LITE_SHADOW", "1") == "1":
+        try:
+            from app.merchant_lite import observe as observe_lite
+            observe_lite(payload.get("headers", []), domain, text, result)
+        except Exception:
+            from app.operations import counts, lock
+            with lock:
+                counts["merchant_lite.unavailable"] += 1
+    if not mail_jobs.enabled() and os.getenv("GMAIL_V9_SHADOW") == "1":
+        try:
+            from app.merchant_shadow import observe as observe_v9
+            observe_v9(payload.get("headers", []), domain, text, result)
+        except Exception:
+            from app.operations import counts, lock
+            with lock:
+                counts["merchant_v9.unavailable"] += 1
+    return result
+
+
+def _classify(message, missed_only, payload, domain, subject, body, text):
+    import os
+    if not mail_jobs.enabled() and os.getenv("GMAIL_INTENT_SHADOW") == "1":
+        from app.mail_intent import observe
+        observe(payload.get("headers", []), domain, text)
     if re.search(
         r"\b(?:otp|one.time password|verification code|refund scam)\b", text, re.I
     ):
@@ -196,6 +223,10 @@ def classify(message, *, missed_only=False):
         r"\b|\b(?:not eligible for (?:a )?refund|no refund (?:is|will|was)|not refundable)\b", text, re.I,
     ):
         return None
+    if credit and mail_jobs.enabled():
+        names = re.findall(r"(?i)\bfor ([a-z][a-z0-9 .&'-]{1,50}?) refund (?:for )?order\b",body)
+        if len(names)==1:
+            draft.merchant=names[0]
     if credit and not valid:
         return None
     if not credit:
@@ -232,9 +263,18 @@ def classify(message, *, missed_only=False):
         r"\brefund\b(?:(?!\b(?:purchase|payment|shipment|delivery)\b)[^!?]){0,65}\b(?:initiated|processed)(?: on)?\s*:?\s*\d", text, re.I
     )):
         draft.initiated_on = None
+    contextual=None if credit or not mail_jobs.enabled() else refund_evidence.amounts(text)
+    if contextual and contextual['currency']=='INR':
+        minor=contextual['minor']
+        draft.amount=f'{minor//100}.{minor%100:02}' if minor%100 else str(minor//100)
+        if domain in STORES and not draft.merchant:
+            draft.merchant=STORES[domain].title()
     start = draft.initiated_on or posted
     order = ORDER.search(text)
     supported = evidence(text, draft.amount, draft.merchant, credit, ref)
+    if contextual and contextual['currency']=='INR' and draft.merchant and not UNCERTAIN.search(text):
+        supported=bool(len({v.upper() for v in ORDER.findall(text)})==1 and
+                       (CONFIRMED.search(text) or refund_evidence.CONFIRM.search(text)))
     # Do not use shipping, purchase or cancellation dates as refund deadlines.
     due = draft.due if re.search(
         r"\b(?:refund|credited|reversal|amount)\b[^.!?]{0,55}\b(?:by|due|expected on)\s*:?\s*\d", text, re.I,
@@ -290,20 +330,39 @@ def discover(client, previous, now=None):
     # Capture the watermark before searching so concurrent arrivals are replayed.
     cursor = previous.get("history_id")
     checked = previous.get("full_check", 0)
+    changed_ids=None
+    incremental=False
+    v13=mail_jobs.enabled()
     if cursor and not legacy_items and not retry and not previous.get("more") and now - checked < 86400:
         delta = client.get(API + "/history", params={
-            "startHistoryId": cursor, "maxResults": 1,
-            "fields": "historyId,history(id),nextPageToken",
+            "startHistoryId": cursor, "maxResults": 100 if v13 else 1,
+            "fields": ("historyId,history(id,messagesAdded(message(id))),nextPageToken"
+                       if v13 else "historyId,history(id),nextPageToken"),
         })
         if delta.status_code != 404:
             changes = delta.raise_for_status().json()
             if not changes.get("history") and not changes.get("nextPageToken"):
                 return dict(seen=seen, items=items, more=False, read=0,
                             merchant_v2=True, history_id=changes.get("historyId", cursor), full_check=checked)
-    profile = client.get(API + "/profile", params={"fields": "historyId"})
-    watermark = profile.raise_for_status().json().get("historyId")
+            if v13 and not changes.get("nextPageToken") and changes.get("historyId"):
+                added={m["message"]["id"] for h in changes.get("history",[])
+                       for m in h.get("messagesAdded",[])}
+                if added:
+                    changed_ids=added
+                    incremental=True
+                    watermark=changes["historyId"]
+    if not incremental:
+        profile = client.get(API + "/profile", params={"fields": "historyId"})
+        watermark = profile.raise_for_status().json().get("historyId")
+    # Never request full bodies from unfiltered history. Intersect added IDs with
+    # Gmail's refund search. A stale cursor or paginated delta uses full search.
+    query=QUERY
+    if v13:
+        from app.merchant_policy import SEARCH
+        query=QUERY[:-1]+" "+SEARCH+"}"
+    events=[]
     params = {
-        "q": f"after:{cutoff} before:{now + 1} {QUERY}",
+        "q": f"after:{cutoff} before:{now + 1} {query}",
         "maxResults": 500,
         "fields": "messages(id),nextPageToken",
     }
@@ -313,7 +372,7 @@ def discover(client, previous, now=None):
         resp = client.get(API + "/messages", params=params).raise_for_status().json()
         for item in resp.get("messages", []):
             mid = item["id"]
-            if mid in seen:
+            if mid in seen or (incremental and mid not in changed_ids):
                 continue
             if read >= MAX_READ:
                 more = True
@@ -331,7 +390,8 @@ def discover(client, previous, now=None):
             read += 1
             seen[mid] = ts
             try:
-                candidate = classify(message, missed_only=retry.pop(mid, None) is not None)
+                recheck = retry.pop(mid, None) is not None
+                candidate = classify(message, missed_only=recheck)
             except (
                 ValueError,
                 KeyError,
@@ -340,6 +400,10 @@ def discover(client, previous, now=None):
                 RecursionError,
             ):
                 continue
+            if v13 and (candidate or not recheck):
+                event=refund_evidence.event(message,mid,candidate)
+                if event:
+                    events.append(event)
             if not candidate or not candidate["supported"]:
                 continue
             if candidate["reference"] and any(
@@ -351,6 +415,8 @@ def discover(client, previous, now=None):
             ):
                 continue
             items.append(candidate)
+        if incremental and changed_ids.issubset(seen):
+            break
         if more or not resp.get("nextPageToken"):
             break
         params["pageToken"] = resp["nextPageToken"]
@@ -362,6 +428,7 @@ def discover(client, previous, now=None):
         more=more,
         read=read,
         merchant_v2=True, merchant_retry=retry if more else {},
-        history_id=watermark,
-        full_check=now,
+        history_id=cursor if more else watermark,
+        full_check=checked if incremental or more else now,
+        **({"_events":events} if v13 else {}),
     )
