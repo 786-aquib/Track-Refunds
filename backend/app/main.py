@@ -1,7 +1,8 @@
 from app.agent import router as agent_router
 from app.insights import router as insights_router
 from app.recovery import router as recovery_router
-from app import gmail, lifecycle
+from fastapi.exceptions import RequestValidationError
+from app import operations, push, gmail, lifecycle, automation
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, HTTPException
 from uuid import UUID
@@ -48,6 +49,7 @@ def capabilities():
 def ready():
     try:
         with engine.connect() as connection:
+            connection.execute(text("SELECT sync_lease, lease_until, failures FROM gmail_links, push_jobs, push_devices LIMIT 0"))
             connection.execute(text("SELECT embedding FROM merchant_vectors LIMIT 0"))
             connection.execute(text("SELECT r.received_paise, r.account_id, t.id, a.id, p.user_id FROM refunds r, transactions t, accounts a, profiles p LIMIT 0"))
     except SQLAlchemyError:
@@ -60,10 +62,15 @@ def me(user_id: UUID = Depends(current_user)):
     return {"id": user_id}
 
 
+app.middleware("http")(operations.measure)
+app.add_exception_handler(RequestValidationError, operations.invalid)
+app.get("/ops/metrics", include_in_schema=False)(operations.metrics)
+app.include_router(push.router)
 app.include_router(router)
 app.include_router(extraction_router)
 app.include_router(reconciliation_router)
 app.include_router(gmail.router)
+app.include_router(automation.router)
 app.include_router(lifecycle.router)
 app.include_router(recovery_router)
 app.include_router(insights_router)
