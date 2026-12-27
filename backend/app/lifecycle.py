@@ -14,7 +14,7 @@ from pydantic import Field
 from sqlalchemy import text
 
 from app import gmail, ledger, reconcile
-from app.mail_reader import API, DAYS, content
+from app.mail_reader import receipt_time, API, DAYS, content
 
 router = APIRouter(prefix="/api/v1/gmail")
 stale = "The evidence or balance changed. Refresh and review again."
@@ -128,8 +128,8 @@ def approve(body: Approval, owner: ledger.Owner, response: Response):
             if not notice or notice["kind"] != "refund":
                 raise HTTPException(409, stale)
             created = db.scalar(
-                text("""INSERT INTO refunds(user_id,id,merchant,reference,expected_paise,expected_by,initiated_on)
-               SELECT :u,:id,:merchant,:ref,:amt,:due,:start WHERE NOT EXISTS
+                text("""INSERT INTO refunds(user_id,id,merchant,reference,expected_paise,expected_by,initiated_on,gmail_received_at)
+               SELECT :u,:id,:merchant,:ref,:amt,:due,:start,:received WHERE NOT EXISTS
                (SELECT 1 FROM refunds WHERE user_id=:u AND lower(merchant)=lower(:merchant) AND lower(reference)=lower(:ref))
                ON CONFLICT DO NOTHING RETURNING id"""),
                 dict(
@@ -137,6 +137,7 @@ def approve(body: Approval, owner: ledger.Owner, response: Response):
                     merchant=notice["merchant"],
                     ref=notice["reference"] or None,
                     amt=amount(notice),
+                    received=receipt_time(notice),
                     due=date.fromisoformat(notice["due"]) if notice["due"] else None,
                     start=date.fromisoformat(notice["start"]),
                 ),
@@ -168,7 +169,7 @@ def approve(body: Approval, owner: ledger.Owner, response: Response):
                 prior_received=prior,
                 linked=True,
             )
-            ledger.apply_credit(db, body.refund_id, credit, owner)
+            ledger.apply_credit(db, body.refund_id, credit, owner, received=receipt_time(i))
             prior += credit.amount_paise
     return {"received_paise": prior}
 

@@ -71,6 +71,13 @@ class AutomationTest(TestCase):
         self.assertEqual(self.balance(), 200000)
         events = self.events()
         self.assertEqual([e["kind"] for e in events], ["completed","partial","created"])
+        saved = self.client.get("/api/v1/refunds").json()[0]
+        def millis(row):
+            return round(datetime.fromisoformat(row["gmail_received_at"]).timestamp() * 1000)
+        self.assertEqual(millis(events[-1]), notice["received_at_ms"])
+        self.assertEqual(millis(saved), notice["received_at_ms"])
+        self.assertCountEqual([millis(c) for c in saved["credits"]],
+                              [first["received_at_ms"], final["received_at_ms"]])
         urls = [self.path+"activity/"+e["id"] for e in events]
         self.assertEqual(self.client.post(urls[2]+"/undo").status_code,409)
         app.dependency_overrides[ledger.current_user] = lambda: uuid4()
@@ -141,6 +148,7 @@ class AutomationTest(TestCase):
                 self.assertTrue(gmail.scan(self.owner, automatic=True)["ok"])
             self.assertEqual(len(self.events()), 2)
             self.assertEqual(self.balance(),75000)
+            self.assertEqual(self.client.get(self.path+"status").json()["items"], [])
             self.assertEqual(self.client.get(self.path+"status").json()["unread_updates"], 2)
             self.assertEqual(self.client.post(self.path+"clear").status_code,200)
             status = self.client.get(self.path+"status").json()

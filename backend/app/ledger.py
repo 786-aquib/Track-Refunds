@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -70,7 +70,7 @@ def profile(owner: Owner):
 TABLES = {Account: "accounts", Transaction: "transactions", Refund: "refunds"}
 
 
-def create_once(owner: UUID, record_id: UUID, record: Account | Transaction | Refund):
+def create_once(owner: UUID, record_id: UUID, record: Account | Transaction | Refund, from_gmail=False):
     table = TABLES[type(record)]
     values = record.model_dump()
     fields = ", ".join(values)
@@ -78,8 +78,20 @@ def create_once(owner: UUID, record_id: UUID, record: Account | Transaction | Re
     params = dict(values, owner=owner, record_id=record_id)
     try:
         with engine.begin() as db:
+            extra = ""
+            if from_gmail and isinstance(record, Refund):
+                from app import gmail
+                from app.mail_reader import receipt_time
+                encrypted = db.scalar(text("SELECT report FROM gmail_links WHERE user_id=:owner"), params)
+                notices = gmail.recent(gmail.read(encrypted))["items"] if encrypted else []
+                item = next((i for i in notices if i["id"] == str(record_id)
+                             and i.get("supported") and i["kind"] == "refund"), None)
+                if item:
+                    params["received"] = receipt_time(item)
+                    extra = ", gmail_received_at"
+                    bindings += ", :received"
             db.execute(text(f"""
-                INSERT INTO {table} (user_id, id, {fields})
+                INSERT INTO {table} (user_id, id, {fields}{extra})
                 VALUES (:owner, :record_id, {bindings}) ON CONFLICT DO NOTHING
             """), params)
             saved = db.execute(text(f"""
@@ -105,17 +117,17 @@ def add_transaction(record_id: UUID, transaction: Transaction, owner: Owner):
 
 
 @router.put("/refunds/{record_id}")
-def add_refund(record_id: UUID, refund: Refund, owner: Owner):
-    return create_once(owner, record_id, refund)
+def add_refund(record_id: UUID, refund: Refund, owner: Owner, from_gmail: bool = False):
+    return create_once(owner, record_id, refund, from_gmail)
 
 
 def list_records(model, owner: UUID, limit: int, offset: int, record_id: UUID | None = None):
     collection = TABLES[model]
     fields = ", ".join(model.model_fields)
     if model is Refund:
-        fields += """, received_paise, created_at, milestones, manual_log, COALESCE((
+        fields += """, received_paise, created_at, gmail_received_at, milestones, manual_log, COALESCE((
             SELECT json_agg(json_build_object('bank_reference', c.bank_reference,
-                'source', c.source, 'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
+                'source', c.source, 'gmail_received_at', c.gmail_received_at, 'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
             FROM statement_credits c WHERE c.user_id=:owner AND c.refund_id=refunds.id
         ), '[]'::json) AS credits"""
     ordering = {"transactions": "posted_on DESC, id", "refunds": "created_at DESC, id"}
@@ -172,6 +184,8 @@ def confirm_amount(record_id: UUID, confirmation: Confirmation, owner: Owner):
 
 
 class StatementCredit(Input):
+    # Allow round trips of read-only metadata. Only server-side Gmail paths set it.
+    gmail_received_at: datetime | None = None
     source: Literal["Gmail", "Statement"] = "Statement"
     bank_reference: Label
     posted_on: date
@@ -187,8 +201,8 @@ def set_credit(record_id: UUID, credit: StatementCredit, owner: Owner):
         return apply_credit(db,record_id,credit,owner)
 
 
-def apply_credit(db,record_id,credit,owner):
-    params = {"owner": owner, "id": record_id, "ref": credit.bank_reference.upper(),"source":credit.source,
+def apply_credit(db,record_id,credit,owner, *, received=None):
+    params = {"received": received, "owner": owner, "id": record_id, "ref": credit.bank_reference.upper(),"source":credit.source,
               "amount": credit.amount_paise, "posted": credit.posted_on}
     refund = db.execute(text("""
         SELECT expected_paise, received_paise FROM refunds
@@ -210,8 +224,8 @@ def apply_credit(db,record_id,credit,owner):
             raise HTTPException(409, "This credit exceeds the outstanding balance.")
         if credit.linked:
             result = db.execute(text("""
-                INSERT INTO statement_credits (user_id, refund_id, bank_reference, posted_on, amount_paise, source)
-                VALUES (:owner, :id, :ref, :posted, :amount, :source)
+                INSERT INTO statement_credits (user_id, refund_id, bank_reference, posted_on, amount_paise, source, gmail_received_at)
+                VALUES (:owner, :id, :ref, :posted, :amount, :source, :received)
                 ON CONFLICT DO NOTHING RETURNING bank_reference
             """), params)
             if result.scalar() is None:

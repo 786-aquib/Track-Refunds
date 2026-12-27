@@ -359,9 +359,11 @@ def status(owner: Owner, response: Response):
         reconnect=bool(link.problem and link.problem.startswith("Google access expired")),
         more=report.get("more", False),
         count=len(report.get("seen", {})),
-        # Older clients require a numeric amount and can match drafts to bank credits.
-        items=[i for i in report.get("items", []) if i["amount"] and (i["merchant"] or i["kind"] == "credit")],
-        incomplete=[i for i in report.get("items", []) if i["kind"] == "refund" and not (i["amount"] and i["merchant"])],
+        # In automatic mode only actual ledger updates are user-facing.
+        items=[] if link.automate_after else [
+            i for i in report.get("items", []) if i.get("supported") and i.get("amount") and i.get("merchant")
+        ],
+        incomplete=[],
     )
 
 
@@ -419,7 +421,7 @@ def scan(owner, automatic=False, lease=None):
         failures = min(link.failures + 1, 8) if problem else 0
         delay = min(3600, 60 * 2 ** failures) if problem else 900
         if not problem:
-            if any(i["id"] not in known for i in report["items"]):
+            if not link.automate_after and any(i["id"] not in known for i in report["items"]):
                 push.enqueue(db, owner)
             db.execute(
                 text(
@@ -430,10 +432,11 @@ def scan(owner, automatic=False, lease=None):
             if link.automate_after and not report.get("more"):
                 try:
                     with db.begin_nested():
-                        automation.apply(db, owner, report["items"], link.automate_after)
+                        if automation.apply(db, owner, report["items"], link.automate_after):
+                            push.enqueue(db, owner)
                 except Exception as exc:
                     log.warning("Automatic updates deferred (%s)", type(exc).__name__)
-                    problem = "Suggestions saved. Automatic updates paused for this scan. Review manually."
+                    problem = "Automatic updates paused for this scan. Backsy will retry on the next scan."
         db.execute(text("""UPDATE gmail_links SET problem=:p, failures=:f,
             next_scan=clock_timestamp()+interval '1 second' * :delay,
             sync_lease=NULL,lease_until=NULL WHERE user_id=:u"""),

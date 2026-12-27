@@ -1,6 +1,6 @@
 """Apply only exact, opted-in Gmail evidence inside the scan transaction."""
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import re
 from uuid import UUID
@@ -33,9 +33,11 @@ def eligible_message(headers, body, domain, merchant, credit):
         return False
     if re.search(r"\b(?:failed|cancelled|declined|not|pending|unsuccessful|rejected|debited|requested|reversed)\b", body, re.I):
         return False
-    if len(re.findall(r"(?:₹|\bINR|\bRs\.?)\s*\d", body, re.I)) != 1:
+    amounts = re.findall(r"(?:₹|\bINR|\bRs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)", body, re.I)
+    if len({a.replace(",", "") for a in amounts}) != 1:
         return False
-    if len(re.findall(r"\border\b", body, re.I)) != 1:
+    ids = re.findall(r"\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*#?((?=[\w/-]*\d)[\w/-]{4,100})", body, re.I)
+    if len({v.upper() for v in ids}) != 1:
         return False
     if credit:
         return (domain in BANKS
@@ -49,14 +51,15 @@ def eligible_message(headers, body, domain, merchant, credit):
 
 def apply(db, owner, items, since):
     if not since:
-        return
+        return 0
+    applied = 0
     # A partial scan can hide conflicting notices. Caller waits for the last page.
     orders = Counter(i.get("order") for i in items if i["kind"] == "refund")
     refs = Counter(i["reference"].upper() for i in items if i["kind"] == "credit")
     rows = sorted(items, key=lambda i: (i["kind"] == "credit", i["timestamp"], i["id"]))
     for i in rows:
         order = i.get("order", "").upper()
-        if not i.get("auto_safe") or i["timestamp"] <= since.timestamp():
+        if not i.get("supported") or not i.get("auto_safe") or i["timestamp"] <= since.timestamp():
             continue
         if not re.fullmatch(r"[A-Z0-9/-]{6,100}", order) or orders[order] > 1:
             continue
@@ -66,6 +69,7 @@ def apply(db, owner, items, since):
             continue
         key = "order:" + order if create else "credit:" + ref
         params = dict(u=owner, key=key, order=order, ref=ref, merchant=i["merchant"],
+                      received=datetime.fromtimestamp(i["received_at_ms"] / 1000, timezone.utc),
                       amt=int(Decimal(i["amount"]) * 100), day=date.fromisoformat(i["date"]))
         if db.scalar(text("SELECT 1 FROM refund_activity WHERE user_id=:u AND reference=:key"), params):
             continue  # Includes undone entries, so a rescan cannot reverse an undo.
@@ -79,8 +83,8 @@ def apply(db, owner, items, since):
                           due=date.fromisoformat(i["due"]) if i.get("due") else None,
                           kind="created", balance=params["amt"])
             if not db.scalar(text("""INSERT INTO refunds
-                (id,user_id,merchant,reference,expected_paise,initiated_on,expected_by)
-                VALUES (:rid,:u,:merchant,:order,:amt,:start,:due)
+                (id,user_id,merchant,reference,expected_paise,initiated_on,expected_by,gmail_received_at)
+                VALUES (:rid,:u,:merchant,:order,:amt,:start,:due,:received)
                 ON CONFLICT DO NOTHING RETURNING id"""), params):
                 continue
         else:
@@ -101,11 +105,13 @@ def apply(db, owner, items, since):
                 continue
             ledger.apply_credit(db, row.id, ledger.StatementCredit(
                 source="Gmail", bank_reference=ref, posted_on=params["day"],
-                amount_paise=params["amt"], prior_received=row.received_paise, linked=True), owner)
+                amount_paise=params["amt"], prior_received=row.received_paise, linked=True), owner, received=params["received"])
             params.update(rid=row.id, kind="partial" if balance else "completed", balance=balance)
         db.execute(text("""INSERT INTO refund_activity
-            (user_id,refund_id,kind,merchant,reference,amount_paise,posted_on,balance_paise)
-            VALUES (:u,:rid,:kind,:merchant,:key,:amt,:day,:balance)"""), params)
+            (user_id,refund_id,kind,merchant,reference,amount_paise,posted_on,balance_paise,gmail_received_at)
+            VALUES (:u,:rid,:kind,:merchant,:key,:amt,:day,:balance,:received)"""), params)
+        applied += 1
+    return applied
 
 
 class Preference(ledger.Input):
@@ -128,7 +134,7 @@ def activity(owner: ledger.Owner, response: Response, offset: int = Query(0, ge=
     response.headers["Cache-Control"] = "no-store"
     with ledger.engine.connect() as db:
         return db.execute(text("""SELECT id,refund_id,kind,merchant,amount_paise,
-            balance_paise,created_at,read_at,undone_at FROM refund_activity
+            balance_paise,created_at,gmail_received_at,read_at,undone_at FROM refund_activity
             WHERE user_id=:u ORDER BY created_at DESC,id LIMIT 20 OFFSET :offset"""),
             dict(u=owner, offset=offset)).mappings().all()
 
