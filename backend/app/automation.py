@@ -17,7 +17,7 @@ STORES = {"amazon.in": "amazon", "flipkart.com": "flipkart", "myntra.com": "mynt
 BANKS = {"hdfcbank.com", "icicibank.com", "axisbank.com", "sbi.co.in"}
 
 
-def eligible_message(headers, body, domain, merchant, credit):
+def authenticated_sender(headers, domain):
     # Only the first receiver authentication result is relevant. Fail closed.
     values = [h["value"] for h in headers if h["name"].lower() == "authentication-results"]
     if len(values) != 1 or not re.match(r"^\s*mx\.google\.com\s*;", values[0], re.I):
@@ -26,6 +26,12 @@ def eligible_message(headers, body, domain, merchant, credit):
         return False
     if not re.search(r";\s*dmarc=pass\b[^;]*\bheader\.from=" + re.escape(domain)
                      + r"(?=[;\s]|$)", values[0], re.I):
+        return False
+    return True
+
+
+def eligible_message(headers, body, domain, merchant, credit):
+    if not authenticated_sender(headers, domain):
         return False
     if re.search(r"\b(?:forwarded message|original message)\b|^\s*(?:re|fwd?):", body, re.I):
         return False

@@ -9,6 +9,8 @@ COPY backend/app/embeddings.py ./app/
 RUN --mount=type=bind,source=.,target=/build if [ -f /build/.local/minilm/model.onnx ]; then mkdir -p /srv/.local && cp -r /build/.local/minilm /srv/.local/; fi && python app/embeddings.py
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/* && tesseract --version
 COPY backend/app/*.py ./app/
+COPY backend/app/merchant-lite.npz ./app/
+RUN python -c "from app.merchant_lite import score; assert score('Refund issued') > score('Order shipped')"
 COPY backend/migrations/ ./migrations/
 COPY backend/examples/sample-statement.pdf ./examples/
 COPY backend/alembic.ini ./

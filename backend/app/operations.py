@@ -11,7 +11,8 @@ from sqlalchemy import text
 from app.db import settings, engine
 
 lock = Lock()
-counts = Counter()
+import os
+counts = Counter({"merchant_lite.enabled": int(os.getenv("GMAIL_LITE_SHADOW","1") == "1")})
 windows = OrderedDict()
 
 

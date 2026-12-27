@@ -145,6 +145,20 @@ def classify(message, *, missed_only=False):
     domain = parseaddr(headers.get("from", ""))[1].split("@")[-1].lower()[:120]
     subject, body = headers.get("subject", ""), content(payload)
     text = subject + " " + body
+    result = _classify(message, missed_only, payload, domain, subject, body, text)
+    import os
+    if os.getenv("GMAIL_LITE_SHADOW", "1") == "1":
+        try:
+            from app.merchant_lite import observe as observe_lite
+            observe_lite(payload.get("headers", []), domain, text, result)
+        except Exception:
+            from app.operations import counts, lock
+            with lock:
+                counts["merchant_lite.unavailable"] += 1
+    return result
+
+
+def _classify(message, missed_only, payload, domain, subject, body, text):
     if re.search(
         r"\b(?:otp|one.time password|verification code|refund scam)\b", text, re.I
     ):
