@@ -1,3 +1,4 @@
+import { releaseInfo } from "./releaseInfo";
 import { pendingMail, homeQueue } from "./homeMail";
 import { weeklyActivity } from "./weekly";
 import { returnedPin } from "./gmailReturn";
@@ -1343,6 +1344,7 @@ function Dashboard() {
                 />
               )}
               {sessionButton}
+              {releaseInfo && <T size={12} c={gray}>{releaseInfo}</T>}
             </View>
           )}
         </Rise>
