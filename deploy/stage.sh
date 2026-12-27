@@ -5,7 +5,7 @@ site=.local/site
 mkdir -p "$site"/{api,app}
 printf ".env*\n**/.env*\n**/__pycache__\n" > "$site/.vercelignore"
 cp deploy/demo.py "$site/api/"
-cp backend/app/{insights,auth,db,ledger,evidence,recovery}.py "$site/app/"
+cp backend/app/{insights,auth,operations,db,ledger,evidence,recovery}.py "$site/app/"
 touch "$site/app/__init__.py"
 echo '{"cleanUrls":true,"framework":null,"outputDirectory":"public"}' > "$site/vercel.json"
 backend/.venv/bin/python - <<'PY' > "$site/requirements.txt"

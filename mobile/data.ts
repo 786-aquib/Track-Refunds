@@ -80,7 +80,7 @@ async function perform(
   const res = await fetch(api + path, {
     signal,
     method:
-      ((statement || gmail || recovery) && body) ||
+      ((statement || gmail || path === "/push/device" || recovery) && body) ||
       path === "/extract" ||
       path === "/deadline"
         ? "POST"
@@ -106,6 +106,7 @@ async function perform(
   if (
     (recovery ||
       gmail ||
+      path === "/push/device" ||
       statement ||
       path === "/extract" ||
       path === "/deadline") &&

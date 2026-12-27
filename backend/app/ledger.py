@@ -217,6 +217,9 @@ def apply_credit(db,record_id,credit,owner):
             if result.scalar() is None:
                 raise HTTPException(409, "This credit was already used.")
         else:
+            db.execute(text("""UPDATE refund_activity SET undone_at=now(), read_at=now()
+                WHERE user_id=:owner AND refund_id=:id AND reference=('credit:' || :ref)
+                AND undone_at IS NULL"""), params)
             db.execute(text("""
                 DELETE FROM statement_credits
                 WHERE user_id=:owner AND refund_id=:id AND bank_reference=:ref

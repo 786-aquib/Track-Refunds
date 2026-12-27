@@ -6,9 +6,11 @@
       "favicon": "./assets/icon.png"
     },
     "slug": "backsy",
+    "owner": "aquib08s-team",
+    "extra": { "eas": { "projectId": "26045e97-f878-417f-9a81-5bfa8df645b8" } },
     "scheme": "com.aquibmahmood.backsy",
     "ios": { "bundleIdentifier": "com.aquibmahmood.backsy" },
-    "version": "1.0.0-beta.7",
+    "version": "1.0.0-beta.8",
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-secure-store",
@@ -26,7 +28,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.aquibmahmood.backsy",
-      "versionCode": 7,
+      "versionCode": 8,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",

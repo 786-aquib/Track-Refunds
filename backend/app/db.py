@@ -12,6 +12,9 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
     )
+    expo_access_token: SecretStr | None = None
+    push_encryption_key: SecretStr | None = None
+    ops_metrics_token: SecretStr | None = None
     postgres_password: SecretStr | None = None
     database_url: SecretStr | None = None
     supabase_url: str | None = None

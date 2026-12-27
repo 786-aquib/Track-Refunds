@@ -2,12 +2,14 @@ Backsy is a personal refund tracker for Android. This is an early test build dis
 
 In Profile → Privacy & data you can manage Gmail, disable the saved dashboard preview and open a private account deletion request. Clearing Gmail review data pauses monitoring and keeps saved refunds.
 
-Import an individual email or screenshot without connecting Gmail. Automatic Gmail access is limited to approved Google testers.
+Import an individual email or screenshot without connecting Gmail. Google verification is pending. Gmail access may be limited.
 
 Gmail discovery supports automatic return after consent, an initial 30-day scan, and optional monitoring. Keep the app open during sign-in. Use the browser code if automatic return is unavailable.
 
+Optional automatic updates can track new refunds and matching credits. Review or undo changes in your activity history. Remote push alerts remain off.
+
 ### Try it
-1. Download the attached **Backsy-1.0.0-beta.7.apk** on your Android phone. The source archives are for developers.
+1. Download the attached **Backsy-1.0.0-beta.8.apk** on your Android phone. The source archives are for developers.
 2. Open the APK. If Android asks, allow installation for the app that opened this file only if you trust this release. Turn that permission off again after installing.
 3. Sign in or create an account, then add a fictional refund. Record ₹750 received against a ₹2,000 refund and check that ₹1,250 remains outstanding.
 

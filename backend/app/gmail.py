@@ -16,6 +16,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 from sqlalchemy import text
 
 from app.db import settings, engine
+from app import automation, push
 from app.ledger import Owner, Input
 from app.mail_reader import discover, API, DAYS
 
@@ -324,8 +325,11 @@ def expire_reviews():
 @router.post("/clear")
 def clear_review(owner: Owner):
     with engine.begin() as db:
-        db.execute(text("""UPDATE gmail_links SET monitoring=false,report=NULL,
-                   problem=NULL,synced_at=NULL WHERE user_id=:u"""), dict(u=owner))
+        db.execute(text("""UPDATE gmail_links SET monitoring=false,automate_after=NULL,report=NULL,
+                   problem=NULL,synced_at=NULL,sync_lease=NULL,lease_until=NULL,failures=0
+                   WHERE user_id=:u"""), dict(u=owner))
+        db.execute(text("""DELETE FROM push_jobs USING push_devices d
+            WHERE push_jobs.digest=d.digest AND d.user_id=:u"""), dict(u=owner))
     return {"ok": True}
 
 
@@ -334,7 +338,9 @@ def status(owner: Owner, response: Response):
     response.headers["Cache-Control"] = "no-store"
     with engine.connect() as db:
         link = db.execute(
-            text("SELECT * FROM gmail_links WHERE user_id=:u"), dict(u=owner)
+            text("""SELECT g.*, (SELECT count(*) FROM refund_activity
+                WHERE user_id=:u AND read_at IS NULL) AS unread_updates
+                FROM gmail_links g WHERE user_id=:u"""), dict(u=owner)
         ).first()
     if not link:
         return {"configured": configured(), "connected": False}
@@ -344,6 +350,8 @@ def status(owner: Owner, response: Response):
         connected=True,
         address=read(link.secret)["address"],
         monitoring=link.monitoring,
+        automation=link.automate_after is not None,
+        unread_updates=link.unread_updates,
         synced_at=link.synced_at,
         problem=link.problem,
         reconnect=bool(link.problem and link.problem.startswith("Google access expired")),
@@ -353,42 +361,79 @@ def status(owner: Owner, response: Response):
     )
 
 
-def scan(owner, automatic=False):
+WORKERS = 6
+
+
+def claim(db, limit=WORKERS):
+    return db.execute(text("""UPDATE gmail_links SET sync_lease=gen_random_uuid(),
+        lease_until=now()+interval '4 minutes' WHERE user_id IN (
+        SELECT user_id FROM gmail_links WHERE monitoring AND next_scan<=now()
+        AND (lease_until IS NULL OR lease_until<=now())
+        AND (problem IS NULL OR problem NOT LIKE 'Google access expired%')
+        ORDER BY next_scan LIMIT :n FOR UPDATE SKIP LOCKED)
+        RETURNING user_id,sync_lease"""), dict(n=limit)).all()
+
+
+def scan(owner, automatic=False, lease=None):
     with engine.begin() as db:
-        link = db.execute(
-            text("SELECT * FROM gmail_links WHERE user_id=:u FOR UPDATE SKIP LOCKED"),
-            dict(u=owner),
-        ).first()
-        if not link or (automatic and not link.monitoring):
+        if not lease:
+            lease = db.scalar(text("""UPDATE gmail_links SET sync_lease=gen_random_uuid(),
+                lease_until=now()+interval '4 minutes' WHERE user_id=:u
+                AND (lease_until IS NULL OR lease_until<=now()) RETURNING sync_lease"""),dict(u=owner))
+        args = dict(u=owner, lease=lease)
+        link = db.execute(text("""SELECT * FROM gmail_links
+            WHERE user_id=:u AND sync_lease=:lease"""),args).first()
+        if not link:
             if automatic:
                 return
-            raise HTTPException(
-                409, "Gmail is disconnected or a scan is already running."
-            )
-        problem = None
-        try:
-            secret = read(link.secret)
-            with oauth() as client:
-                token = client.refresh_token(TOKEN, refresh_token=secret["refresh"])
-                report = discover(client, read(link.report) if link.report else {})
-                secret["refresh"] = token.get("refresh_token") or secret["refresh"]
+            raise HTTPException(409, "Gmail is disconnected or a scan is already running.")
+        if automatic and not link.monitoring:
+            db.execute(text("UPDATE gmail_links SET lease_until=NULL,sync_lease=NULL WHERE user_id=:u AND sync_lease=:lease"),args)
+            return
+    problem = None
+    try:
+        secret = read(link.secret)
+        previous = read(link.report) if link.report else {}
+        known = {item["id"] for item in previous.get("items", [])}
+        with oauth() as client:
+            token = client.refresh_token(TOKEN, refresh_token=secret["refresh"])
+            report = discover(client, previous)
+            secret["refresh"] = token.get("refresh_token") or secret["refresh"]
+    except Exception as exc:
+        problem = "Gmail sync failed. Retry or reconnect if access expired."
+        if getattr(exc, "error", None) == "invalid_grant":
+            problem = "Google access expired. Reconnect Gmail to resume scans."
+        log.warning("Gmail sync failed (%s)", type(exc).__name__)
+    with engine.begin() as db:
+        current = db.execute(text("""SELECT * FROM gmail_links WHERE user_id=:u
+            AND sync_lease=:lease FOR UPDATE"""),args).first()
+        if not current or current != link:
+            db.execute(text("UPDATE gmail_links SET lease_until=NULL,sync_lease=NULL WHERE user_id=:u AND sync_lease=:lease"),args)
+            if automatic:
+                return
+            raise HTTPException(409, "Gmail settings changed. Scan again.")
+        failures = min(link.failures + 1, 8) if problem else 0
+        delay = min(3600, 60 * 2 ** failures) if problem else 900
+        if not problem:
+            if any(i["id"] not in known for i in report["items"]):
+                push.enqueue(db, owner)
             db.execute(
                 text(
                     """UPDATE gmail_links SET synced_at=now(),report=:r,secret=:s WHERE user_id=:u"""
                 ),
                 dict(u=owner, r=seal(report), s=seal(secret)),
             )
-        except Exception as exc:
-            problem = "Gmail sync failed. Retry or reconnect if access expired."
-            if getattr(exc, "error", None) == "invalid_grant":
-                problem = "Google access expired. Reconnect Gmail to resume scans."
-            log.warning("Gmail sync failed (%s)", type(exc).__name__)
-        db.execute(
-            text(
-                "UPDATE gmail_links SET problem=:p,next_scan=clock_timestamp()+interval '15 minutes' WHERE user_id=:u"
-            ),
-            dict(u=owner, p=problem),
-        )
+            if link.automate_after and not report.get("more"):
+                try:
+                    with db.begin_nested():
+                        automation.apply(db, owner, report["items"], link.automate_after)
+                except Exception as exc:
+                    log.warning("Automatic updates deferred (%s)", type(exc).__name__)
+                    problem = "Suggestions saved. Automatic updates paused for this scan. Review manually."
+        db.execute(text("""UPDATE gmail_links SET problem=:p, failures=:f,
+            next_scan=clock_timestamp()+interval '1 second' * :delay,
+            sync_lease=NULL,lease_until=NULL WHERE user_id=:u"""),
+            dict(u=owner,p=problem,f=failures,delay=delay))
     if problem and not automatic:
         raise HTTPException(502, problem)
     return {"ok": not problem}
@@ -442,38 +487,49 @@ def disconnect(owner: Owner):
     return {"ok": True}
 
 
-def poll():
+def take_one():
     with engine.begin() as db:
-        db.execute(text("DELETE FROM gmail_auth WHERE expires<=now()"))
-        owners = db.scalars(
-            text("""UPDATE gmail_links SET next_scan=now()+interval '15 minutes'
-            WHERE user_id IN (SELECT user_id FROM gmail_links WHERE monitoring AND next_scan<=now()
-            AND (problem IS NULL OR problem NOT LIKE 'Google access expired%')
-            ORDER BY next_scan LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING user_id""")
-        ).all()
-    for owner in owners:
-        scan(owner, True)
+        rows = claim(db, 1)
+    if rows:
+        owner, lease = rows[0]
+        scan(owner, True, lease)
+    return bool(rows)
 
 
 async def loop():
-    next_expiry = 0
     while True:
         try:
-            if time() >= next_expiry:
-                next_expiry = time() + 3600
-                await asyncio.to_thread(expire_reviews)
-            await asyncio.to_thread(poll)
+            if await asyncio.to_thread(take_one):
+                continue
+        except Exception as exc:
+            log.warning("Gmail polling temporarily unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(15)
+
+
+def maintain():
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM gmail_auth WHERE expires<=now()"))
+    expire_reviews()
+
+
+async def maintenance():
+    while True:
+        try:
+            await asyncio.to_thread(maintain)
         except Exception:
-            log.warning("Gmail polling temporarily unavailable")
-        await asyncio.sleep(30)
+            log.warning("Review expiration temporarily unavailable")
+        await asyncio.sleep(3600)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    worker = asyncio.create_task(loop()) if configured() else None
+    workers = [asyncio.create_task(push.loop())]
+    if configured():
+        workers.append(asyncio.create_task(maintenance()))
+        workers.extend(asyncio.create_task(loop()) for _ in range(WORKERS))
     try:
         yield
     finally:
-        if worker:
+        for worker in workers:
             worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+        await asyncio.gather(*workers, return_exceptions=True)

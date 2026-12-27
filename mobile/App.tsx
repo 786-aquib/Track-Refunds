@@ -1,3 +1,4 @@
+import { weeklyActivity } from "./weekly";
 import { returnedPin } from "./gmailReturn";
 import { PolicyLinks, removal, connections, contact } from "./Privacy";
 import { remember, cached, configurePreview, previewEnabled } from "./cache";
@@ -23,6 +24,7 @@ import { PlaypenSans_400Regular } from "@expo-google-fonts/playpen-sans/400Regul
 import { PlaypenSans_500Medium } from "@expo-google-fonts/playpen-sans/500Medium";
 import { PlaypenSans_600SemiBold } from "@expo-google-fonts/playpen-sans/600SemiBold";
 import { PlaypenSans_700Bold } from "@expo-google-fonts/playpen-sans/700Bold";
+import { useRemoteAlerts } from "./push";
 import { useReminders } from "./reminders";
 
 import { parseStatement, suggestions, type Credit } from "./statement";
@@ -281,9 +283,47 @@ function Dashboard() {
   const [saved, showSaved] = useState<Snapshot | null>(null);
   const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
+  const remote = useRemoteAlerts(publicDemo ? "" : owner);
   const alerts = useReminders(owner, records, loading || failed);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
     generation = useRef(0);
+  const [events, setEvents] = useState<AutoEvent[]>([]);
+  const [activityError, activityProblem] = useState("");
+  const [lastPage, endList] = useState(false);
+  const requestId = useRef(0);
+  const refreshActivity = useCallback(async (offset = 0) => {
+    const version = generation.current;
+    const call = ++requestId.current;
+    try {
+      const page: AutoEvent[] = await request("/gmail/activity?offset=" + offset);
+      if (generation.current !== version || call !== requestId.current) return;
+      endList(page.length < 20);
+      setEvents((prev) => offset
+        ? [...prev, ...page.filter((e) => !prev.some((x) => x.id === e.id))]
+        : page);
+      activityProblem("");
+    } catch {
+      if (generation.current === version && call === requestId.current)
+        activityProblem("Automatic updates are unavailable. Retry shortly.");
+    }
+  }, []);
+  const refreshLedger = useCallback(async () => {
+    const version = generation.current;
+    const rows = await loadRefunds();
+    if (version === generation.current) {
+      set(rows);
+      setStale(false);
+      void refreshActivity();
+    }
+  }, [refreshActivity]);
+  useEffect(() => {
+    if (!owner || loading || failed || publicDemo) return;
+    const initial = setTimeout(() => void refreshActivity(), 0);
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refreshActivity();
+    });
+    return () => { clearTimeout(initial); listener.remove(); };
+  }, [owner, loading, failed, refreshActivity]);
   function open(title: string, values: Record<string, string> = {}) {
     note("");
     edit(values);
@@ -301,6 +341,9 @@ function Dashboard() {
   const [packet, setPacket] = useState<Packet>();
   const sync = useCallback(async (email: string, account: string) => {
     setOwner(account);
+    setEvents([]);
+    activityProblem("");
+    endList(false);
     setStale(false);
     showSaved((prev) => (prev?.owner === account ? prev : null));
     setFailed(false);
@@ -909,6 +952,7 @@ function Dashboard() {
               disabled={busy}
               on={() =>
                 run(async () => {
+                  await remote.signOut();
                   const { error } = await auth.signOut({ scope: "local" });
                   if (error) throw error;
                 })
@@ -928,6 +972,7 @@ function Dashboard() {
           retry={() => sync(user, owner)}
           exit={() =>
             run(async () => {
+              await remote.signOut();
               const { error } = await auth.signOut({ scope: "local" });
               if (error) throw error;
             })
@@ -945,6 +990,7 @@ function Dashboard() {
       on={() =>
         user
           ? run(async () => {
+              await remote.signOut();
               const { error } = await auth.signOut({ scope: "local" });
               if (error) throw error;
             })
@@ -1033,13 +1079,16 @@ function Dashboard() {
               periodButton}
             <Pressable
               accessibilityLabel="Notification centre"
-              onPress={() => open("Notifications")}
+              onPress={() => {
+                open("Notifications");
+                if (owner) void refreshActivity();
+              }}
             >
               <Bell color={ink} size={22} />
-              {records.some(
+              {(events.some((e) => !e.read_at) || records.some(
                 (r) =>
                   remaining(r) > 0 && r.expected_by && r.expected_by <= day(),
-              ) && (
+              )) && (
                 <View
                   style={{
                     position: "absolute",
@@ -1362,10 +1411,45 @@ function Dashboard() {
                         disabled={busy || loading || failed}
                         on={() => run(alerts.toggle)}
                       />
-                      {!!message && <Notice message={message} />}
+                      {remote.available && (
+                        <>
+                          <T w={700}>Gmail activity alerts</T>
+                          <T size={13}>
+                            Get a private alert for new scan results. Enable Gmail
+                            monitoring for background scans. Expo, Apple or Google
+                            deliver the alert without refund details.
+                          </T>
+                          {!!remote.problem && <T c="#ab402f">{remote.problem}</T>}
+                          <Button
+                            label={remote.enabled ? "Turn off Gmail alerts" : "Enable Gmail alerts"}
+                            soft={remote.enabled}
+                            disabled={busy || loading || failed}
+                            on={() => run(remote.toggle)}
+                          />
+                        </>
+                      )}
                     </>
                   )}
                 </View>
+                {!!message && <Notice message={message} />}
+                {owner && (
+                  <AutoActivity
+                    key={owner}
+                    entries={events}
+                    error={activityError}
+                    busy={busy}
+                    lastPage={lastPage}
+                    more={() => void refreshActivity(events.length)}
+                    reload={() => void refreshActivity()}
+                    change={(id, action) => run(async () => {
+                      const version = generation.current;
+                      await request("/gmail/activity/" + id + "/" + action, {});
+                      if (version !== generation.current) return;
+                      if (action === "undo") await refreshLedger();
+                      else await refreshActivity();
+                    })}
+                  />
+                )}
                 <Inbox records={records} detail={detail} />
               </>
             )}
@@ -1809,6 +1893,8 @@ function Dashboard() {
             )}
             {modal === "Gmail discovery" && (
               <GmailReview
+                refreshLedger={refreshLedger}
+                activity={() => { open("Notifications"); void refreshActivity(); }}
                 manual={() => open("Read refund")}
                 records={records}
                 busy={busy}
@@ -2502,6 +2588,91 @@ function ReadRefund({
   );
 }
 
+type AutoEvent = {
+  id: string;
+  refund_id: string;
+  kind: "created" | "partial" | "completed";
+  merchant: string;
+  amount_paise: number;
+  balance_paise: number;
+  created_at: string;
+  read_at: string | null;
+  undone_at: string | null;
+};
+
+function AutoActivity({
+  entries, error, busy, change, more, reload, lastPage,
+}: {
+  entries: AutoEvent[];
+  lastPage: boolean;
+  error: string;
+  busy: boolean;
+  change: (id: string, action: "read" | "undo") => void;
+  more: () => void;
+  reload: () => void;
+}) {
+  const [confirming, confirm] = useState("");
+  const [limit, expand] = useState(4);
+  if (!entries.length && !error) return null;
+  return (
+    <View style={{ gap: 10 }}>
+      <T w={700} size={17}>Automatic updates</T>
+      {!!error && (
+        <>
+          <T c="#ab402f">{error}</T>
+          <Button soft label="Refresh activity" on={reload} />
+        </>
+      )}
+      {entries.slice(0, limit).map((e) => {
+        const created = e.kind === "created";
+        const headline = created ? "Refund added" :
+          e.kind === "partial" ? "Partial credit" : "Refund completed";
+        return (
+          <View key={e.id} style={{ ...card, gap: 8, padding: 16,
+            backgroundColor: e.read_at ? "white" : mint }}>
+            <View style={between}>
+              <T w={700} c={green} size={13}>
+                {e.undone_at ? "Undone" : headline}
+              </T>
+              <T size={12} c={gray}>{new Date(e.created_at).toLocaleDateString()}</T>
+            </View>
+            <T w={700} size={18}>{e.merchant} · {cash(e.amount_paise)}</T>
+            <T c={gray} size={13}>
+              {created ? "Merchant notice with an order ID" :
+                "Bank credit matched by merchant and order ID"}
+              {!e.undone_at && !created ? " · " + cash(e.balance_paise) + " left at the time" : ""}
+            </T>
+            {e.undone_at ? (
+              <T size={13}>Reversed on {new Date(e.undone_at).toLocaleDateString()}</T>
+            ) : confirming === e.id ? (
+              <>
+                <T>{created ? "Remove this automatically added refund?" :
+                  "Unlink this credit and restore the outstanding amount?"}</T>
+                <Button disabled={busy} label="Confirm undo" on={() => {
+                  confirm("");
+                  change(e.id, "undo");
+                }} />
+                <Button disabled={busy} soft label="Cancel" on={() => confirm("")} />
+              </>
+            ) : (
+              <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
+                {!e.read_at && <Button disabled={busy} soft label="Mark read" on={() => change(e.id, "read")} />}
+                <Button disabled={busy} soft label="Undo" on={() => confirm(e.id)} />
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {(limit < entries.length || !lastPage) && (
+        <Button disabled={busy} soft label="Show older updates" on={() => {
+          if (limit >= entries.length) more();
+          expand(limit + 4);
+        }} />
+      )}
+    </View>
+  );
+}
+
 function Inbox({
   records,
   detail,
@@ -2512,6 +2683,7 @@ function Inbox({
   const pending = records
     .filter((r) => remaining(r) > 0 && r.expected_by)
     .sort((a, b) => a.expected_by!.localeCompare(b.expected_by!));
+  const week = weeklyActivity(records, day(-6), day());
   const sections: [string, Refund[]][] = [
     ["Action required", pending.filter((r) => r.expected_by! <= day())],
     ["Upcoming", pending.filter((r) => r.expected_by! > day())],
@@ -2519,6 +2691,13 @@ function Inbox({
   ];
   return (
     <>
+      <View style={{ ...card, padding: 16, gap: 6 }}>
+        <T w={700} size={16}>Last 7 days</T>
+        <T size={22} w={700}>{cash(week.received)}</T>
+        <T size={13} c={gray}>
+          Net credits and adjustments across {week.count} {week.count === 1 ? "refund" : "refunds"}
+        </T>
+      </View>
       {sections.map(([label, items]) => (
         <View key={label} style={{ gap: 10 }}>
           <T w={700} size={16}>
@@ -2592,6 +2771,8 @@ type MailItem = {
   status: string;
 };
 type MailReport = {
+  automation?: boolean;
+  unread_updates?: number;
   reconnect?: boolean;
   configured: boolean;
   connected: boolean;
@@ -2605,6 +2786,8 @@ type MailReport = {
 };
 
 function GmailReview({
+  refreshLedger,
+  activity,
   manual,
   records,
   busy,
@@ -2615,11 +2798,15 @@ function GmailReview({
   records: Refund[];
   busy: boolean;
   run: (task: () => Promise<void>) => void;
+  refreshLedger: () => Promise<void>;
+  activity: () => void;
   manual: () => void;
   approved: (id: string) => Promise<void>;
   review: (item: MailItem) => void;
 }) {
   const [report, setReport] = useState<MailReport>();
+  const [confirmAuto, explain] = useState(false);
+  const synced = useRef<string | null>(null);
   const [problem, setProblem] = useState("");
   const [disconnect, ask] = useState(false);
   const [clearing, confirmClear] = useState(false);
@@ -2628,12 +2815,17 @@ function GmailReview({
   const [pending, setPending] = useState(false);
   const [ranked, setRanked] = useState<Ranked[]>([]);
   const sequence = useRef(0);
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const id = ++sequence.current;
     try {
       const next: MailReport = await request("/gmail/status");
       if (id !== sequence.current) return;
       setReport(next);
+      if (next.automation && next.synced_at && next.synced_at !== synced.current) {
+        await refreshLedger();
+        if (id !== sequence.current) return;
+        synced.current = next.synced_at;
+      }
       if (next.connected && next.items.some((x) => x.kind === "credit")) {
         const results = await request("/gmail/matches");
         if (id !== sequence.current) return;
@@ -2645,7 +2837,7 @@ function GmailReview({
       if (id === sequence.current)
         setProblem("Could not check Gmail. Check the API and try again.");
     }
-  }
+  }, [refreshLedger]);
   useEffect(() => {
     const initial = setTimeout(refresh, 0);
     const listener = AppState.addEventListener("change", (s) => {
@@ -2666,11 +2858,12 @@ function GmailReview({
       clearInterval(timer);
       clearTimeout(initial);
     };
-  }, [pending, report?.monitoring]);
+  }, [pending, report?.monitoring, refresh]);
   function action(path: string, body: object = {}) {
     run(async () => {
       try {
         await request("/gmail/" + path, body);
+        explain(false);
         ask(false);
         confirmClear(false);
         if (path === "clear" || path === "disconnect") {
@@ -2912,7 +3105,8 @@ function GmailReview({
         </T>
         <T>
           This removes suggestions and the list of checked messages. Monitoring
-          will pause. Gmail stays connected and saved refunds stay intact. A
+          will pause and automatic updates will turn off. Gmail stays connected
+          and saved refunds stay intact. A
           future scan can find these messages again.
         </T>
         <Button
@@ -3010,6 +3204,37 @@ function GmailReview({
         }
         on={() => action("monitor", { enabled: !report.monitoring })}
       />
+      {typeof report.automation === "boolean" && (
+        <View style={{ ...card, padding: 16, gap: 10 }}>
+          <T w={700} size={17}>Automatic updates · {report.automation ? "On" : "Off"}</T>
+          <T size={13} c={gray}>
+            Add new refund notices and link partial or full credits on each scan.
+            Uncertain matches stay here for review.
+          </T>
+          {confirmAuto && !report.automation ? (
+            <>
+              <T size={13}>
+                New notices from Amazon India, Flipkart and Myntra and selected bank messages qualify only when sender checks pass. Credits need an exact
+                order ID, merchant and unused bank reference. Email can be wrong.
+                Check your bank and undo changes in Notifications. No money moves.
+              </T>
+              <Button disabled={busy} label="Enable automatic updates"
+                on={() => action("automation", { enabled: true })} />
+              <Button disabled={busy} soft label="Keep manual review" on={() => explain(false)} />
+            </>
+          ) : (
+            <Button disabled={busy} soft={report.automation}
+              label={report.automation ? "Turn off automatic updates" : "Set up automatic updates"}
+              on={() => report.automation ? action("automation", { enabled: false }) : explain(true)} />
+          )}
+          {!!report.unread_updates && (
+            <T c={green} w={700}>
+              {report.unread_updates} unread {report.unread_updates === 1 ? "update" : "updates"}
+            </T>
+          )}
+          <Button soft disabled={busy} label="View activity and undo" on={activity} />
+        </View>
+      )}
       {!!(problem || report.problem) && (
         <T c="#ab402f">{problem || report.problem}</T>
       )}

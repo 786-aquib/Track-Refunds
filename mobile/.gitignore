@@ -39,3 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+/google-services.json
+*.p8
+*firebase-adminsdk*.json
+/GoogleService-Info.plist

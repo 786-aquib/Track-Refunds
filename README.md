@@ -184,3 +184,11 @@ For a deletion request, acknowledge receipt privately. Verify the owner using a 
 ### Gmail return setup
 
 Stage the web return page before enabling the new backend. The hosted web return URL is fixed to https://backsy-refunds.vercel.app/gmail-return. Build fresh native binaries for the com.aquibmahmood.backsy scheme. Expo Go cannot register it. Test on a clean install, using an approved account. Confirm that denying consent creates no link, approving starts the first scan, monitoring remains off unless selected, and reconnecting preserves existing suggestions. Google must approve public Gmail access separately.
+
+### Optional Gmail automation
+
+Apply Alembic through 008_automation before updating the API. Automatic ledger changes are off by default. In Gmail discovery, choose Set up automatic updates and confirm. Monitoring is a separate opt-in. Manual scans also use this preference. Clearing the Gmail review turns off both options. Disconnecting removes the preference with the mailbox link.
+
+Only messages received after opt-in qualify. The initial rules check Gmail authentication results for exact sender domains, order ID, a single INR amount, and explicit refund or credit wording. The supported merchant domains are amazon.in, flipkart.com and myntra.com. The bank domains are hdfcbank.com, icicibank.com, axisbank.com and sbi.co.in. These rules are conservative and require testing against real, redacted examples before release. Domain authentication alone cannot prove settlement. Bank credits require a matching merchant and order, an unused bank reference and a compatible date and balance. Other items remain in review. Match scores alone cannot change balances.
+
+Notifications shows a seven-day net total, automatic decisions and their recorded balances. Undo credits before undoing a created refund. Undo is recorded permanently in the account history to prevent replay. The activity table belongs to the ledger and must be included in account exports and deletion procedures. It deliberately survives clearing inbox suggestions and disconnecting Gmail. No email text or Google tokens are written to this table.

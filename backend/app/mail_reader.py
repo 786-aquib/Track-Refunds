@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from app.extract import local
+from app.automation import eligible_message
 from app.deadlines import estimate
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -134,6 +135,7 @@ def classify(message):
         else (order[1].upper() if order else draft.reference or ""),
         date=posted.isoformat(),
         sender=domain,
+        auto_safe=eligible_message(payload.get("headers", []), text, domain, draft.merchant, credit),
         due=str(draft.due or estimate(start, draft.timeline) or ""),
         timeline=draft.timeline or "",
         start=start.isoformat(),
