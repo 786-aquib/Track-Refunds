@@ -19,7 +19,11 @@ app = FastAPI(title="Backsy API", version="0.6.0", lifespan=gmail.lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8081", "http://127.0.0.1:8081"],
+    allow_origins=[
+        "https://backsy-refunds.vercel.app",
+        "http://localhost:8081",
+        "http://127.0.0.1:8081",
+    ],
     allow_methods=["GET", "PUT", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
