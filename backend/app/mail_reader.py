@@ -3,14 +3,14 @@
 import base64
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parseaddr
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from app.extract import local
-from app.automation import eligible_message
+from app.automation import STORES, eligible_message
 from app.deadlines import estimate
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -95,6 +95,48 @@ LABELED_AMOUNT = re.compile(
     r"money returned|amount returned|amount refunded|reversal amount)"
     r"\s*[:=-]?\s*(?:INR|Rs\.?|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d|[.,]\d)", re.I,
 )
+
+
+# Gmail evidence must describe a specific refund, not a policy, promotion or order total.
+MONEY = r"(?:₹|\bINR|\bRs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d|[.,]\d)"
+ORDER = re.compile(r"\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*#?((?=[\w/-]*\d)[\w/-]{4,100})", re.I)
+CONFIRMED = re.compile(
+    r"\brefund(?: of " + MONEY + r")?(?: for (?:your )?order\s*#?[\w/-]+)?\s+"
+    r"(?:(?:has been|is|was|successfully)\s+)?(?:successfully\s+)?(?:initiated|issued|processed|approved)\b"
+    r"|\b(?:initiated|issued|processed|approved)\s+(?:(?:a|your|the)\s+)?(?:partial\s+)?refund\b"
+    r"|\b(?:we(?:'ve| have)?|has been|was)\s+refunded\b", re.I,
+)
+UNCERTAIN = re.compile(
+    r"\b(?:if|once|when)\s+(?:your |the |a )?(?:return|refund)\b"
+    r"|\b(?:not|never|no|without)\s+(?:yet\s+)?(?:a\s+)?(?:refund|initiated|processed|credited|issued)\b"
+    r"|\b(?:refund (?:policy|eligibility|request|scam)|eligible for (?:a )?refund|"
+    r"cashback|gift card offer|failed|declined|denied|rejected|unsuccessful|debited|"
+    r"forwarded message|original message)\b|^\s*(?:re|fwd?):", re.I,
+)
+
+
+def evidence(text, amount, merchant, credit, reference):
+    if not amount or not merchant or UNCERTAIN.search(text):
+        return False
+    if len({v.upper() for v in ORDER.findall(text)}) > 1:
+        return False
+    if credit:
+        paid = re.findall(MONEY + r"\s+(?:(?:has been|was|is)\s+)?credited\b", text, re.I)
+        return bool(reference and re.search(r"\brefund(?:ed)?\b", text, re.I)
+                    and len(paid) == 1 and paid[0].replace(",", "") == amount)
+    if not CONFIRMED.search(text):
+        return False
+    # A purchase price or unrelated amount next to a generic status is insufficient.
+    labeled = {v.replace(",", "") for v in LABELED_AMOUNT.findall(text)}
+    if not labeled:
+        labeled = {v.replace(",", "") for v in re.findall(
+            r"\b(?:refund (?:initiated|issued|processed|approved)|refunded|refund amount)"
+            r"\s*(?:for|of|is|:|-)?\s*" + MONEY, text, re.I)}
+    return labeled == {amount}
+
+
+def receipt_time(item):
+    return datetime.fromtimestamp(item["received_at_ms"] / 1000, timezone.utc)
 
 
 def classify(message, *, missed_only=False):
@@ -182,12 +224,25 @@ def classify(message, *, missed_only=False):
             return None
     ts = int(message["internalDate"]) // 1000
     posted = datetime.fromtimestamp(ts, ZoneInfo("Asia/Kolkata")).date()
+    if not credit and not draft.merchant and domain in STORES and eligible_message(
+        payload.get("headers", []), text, domain, STORES[domain], False
+    ):
+        draft.merchant = STORES[domain].title()
+    if draft.initiated_on and (draft.initiated_on > posted or not re.search(
+        r"\brefund\b(?:(?!\b(?:purchase|payment|shipment|delivery)\b)[^!?]){0,65}\b(?:initiated|processed)(?: on)?\s*:?\s*\d", text, re.I
+    )):
+        draft.initiated_on = None
     start = draft.initiated_on or posted
-    order = re.search(
-        r"\border\s*(?:id|number|no\.?)?\s*[:#-]?\s*#?((?=[\w/-]*\d)[\w/-]{4,100})",
-        text,
-        re.I,
-    )
+    order = ORDER.search(text)
+    supported = evidence(text, draft.amount, draft.merchant, credit, ref)
+    # Do not use shipping, purchase or cancellation dates as refund deadlines.
+    due = draft.due if re.search(
+        r"\b(?:refund|credited|reversal|amount)\b[^.!?]{0,55}\b(?:by|due|expected on)\s*:?\s*\d", text, re.I,
+    ) else None
+    if not re.search(r"\b(?:refund|credit(?:ed)?|reversal|amount)\b[^.!?]{0,90}\b\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*(?:(?:business|working)\s+)?days?\b", text, re.I):
+        draft.timeline = None
+    if due and due < start:
+        due = None
     return dict(
         order=order[1].upper() if order else "",
         id=str(uuid4()),
@@ -199,8 +254,12 @@ def classify(message, *, missed_only=False):
         else (order[1].upper() if order else draft.reference or ""),
         date=posted.isoformat(),
         sender=domain,
-        auto_safe=legacy and eligible_message(payload.get("headers", []), text, domain, draft.merchant, credit),
-        due=str(draft.due or estimate(start, draft.timeline) or ""),
+        supported=supported,
+        auto_safe=supported and eligible_message(payload.get("headers", []), text, domain, draft.merchant, credit),
+        due=str(due or estimate(start, draft.timeline) or ""),
+        due_estimated=not due and bool(draft.timeline),
+        explicit_start=bool(draft.initiated_on),
+        received_at_ms=int(message["internalDate"]),
         timeline=draft.timeline or "",
         start=start.isoformat(),
         status=draft.status if legacy else "Check details",
@@ -217,11 +276,21 @@ def discover(client, previous, now=None):
     if not previous.get("merchant_v2"):
         retry, seen = seen, {}
     items = [i for i in previous.get("items", []) if i["timestamp"] >= cutoff]
+    # Re-read only previously suggested messages on upgrade. Old caches lack
+    # source IDs on individual suggestions, so require a unique timestamp match.
+    legacy_items = [i for i in items if "supported" not in i]
+    if legacy_items:
+        from collections import Counter
+        counts = Counter(seen.values())
+        stamps = {i["timestamp"] for i in legacy_items}
+        seen = {k: v for k, v in seen.items() if v not in stamps or counts[v] != 1}
+        items = [i for i in items if i.get("supported")]
+
     # History is only a change signal. Never fetch bodies for unrelated mail.
     # Capture the watermark before searching so concurrent arrivals are replayed.
     cursor = previous.get("history_id")
     checked = previous.get("full_check", 0)
-    if cursor and not retry and not previous.get("more") and now - checked < 86400:
+    if cursor and not legacy_items and not retry and not previous.get("more") and now - checked < 86400:
         delta = client.get(API + "/history", params={
             "startHistoryId": cursor, "maxResults": 1,
             "fields": "historyId,history(id),nextPageToken",
@@ -271,7 +340,7 @@ def discover(client, previous, now=None):
                 RecursionError,
             ):
                 continue
-            if not candidate:
+            if not candidate or not candidate["supported"]:
                 continue
             if candidate["reference"] and any(
                 all(

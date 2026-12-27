@@ -163,7 +163,7 @@ class GmailTest(TestCase):
             self.assertFalse(c.get(path + "status").json()["monitoring"])
             self.assertEqual(c.post(path + "scan").status_code, 200)
             status = c.get(path + "status").json()
-            self.assertEqual([i["reference"] for i in status["incomplete"]], ["12345"])
+            self.assertEqual(status["incomplete"], [])
             self.assertEqual((status["count"], len(status["items"])), (4, 2))
             self.assertNotIn("test-refresh", str(status))
             encrypted = db.execute(

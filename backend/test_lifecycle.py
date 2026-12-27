@@ -60,7 +60,7 @@ class LifecycleTest(TestCase):
                 date="2026-12-12",
                 start="2026-12-12",
                 due="2026-12-23",
-                timestamp=int(time()),
+                timestamp=int(time()), supported=True, received_at_ms=int(time()*1000),
             )
 
             def credit(ref, amt, **kwargs):
@@ -103,7 +103,7 @@ class LifecycleTest(TestCase):
             self.assertTrue(rows[0]["matches"][0]["strong"])
             self.assertFalse(rows[3]["matches"])
             self.assertFalse(rows[4]["matches"])
-            self.assertFalse(rows[5]["matches"][0]["strong"])
+            self.assertEqual(len(rows), 5)  # No merchant evidence on the last credit.
             body = dict(
                 refund_id=notice["id"],
                 new=True,
