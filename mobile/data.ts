@@ -1,4 +1,4 @@
-import { bounded } from "./deadline";
+import { bounded, readWithRecovery, TransientReadError } from "./deadline";
 import { Platform } from "react-native";
 import { createClient } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
@@ -38,12 +38,14 @@ const api = (
     ? "http://127.0.0.1:8000/api/v1"
     : "https://refundradar-api-utjy.onrender.com/api/v1")
 ).replace(/\/+$/, "");
+let lastWarm = 0;
 export function warmServer() {
-  if (!publicDemo && Platform.OS !== "web" && api.startsWith("https://"))
-    void bounded(
-      (signal) => fetch(new URL("/health", api).href, { signal }),
-      18000,
-    ).catch(() => {});
+  if (publicDemo || !api.startsWith("https://") || Date.now() - lastWarm < 60000) return;
+  lastWarm = Date.now();
+  void bounded(
+    (signal) => fetch(new URL("/health", api).href, { signal }),
+    60000,
+  ).catch(() => {});
 }
 export function request(path: string, body?: object) {
   return bounded(
@@ -66,7 +68,10 @@ async function perform(
     if (!response.ok) throw Error("Could not load the sample. Please retry.");
     return response.json();
   }
-  const { data } = await auth.getSession();
+  const { data, error: sessionError } = await auth.getSession();
+  if (signal.aborted) throw new Error("Request cancelled.");
+  if (sessionError?.name === "AuthRetryableFetchError")
+    throw new TransientReadError("Could not refresh your session.");
   if (!data.session) throw Error("Please sign in again.");
   const recovery =
     path.startsWith("/recovery/") || path.startsWith("/insights");
@@ -93,7 +98,9 @@ async function perform(
     },
     body: JSON.stringify(body),
   }).catch((error) => {
-    if (error?.name === "AbortError") throw error;
+    if (signal.aborted) throw error;
+    if (!body && path.startsWith("/refunds?"))
+      throw new TransientReadError("Could not reach Backsy.");
     throw Error(
       body &&
         /^\/(refunds|accounts|transactions|gmail\/approve|profile)/.test(path)
@@ -101,6 +108,8 @@ async function perform(
         : "Can’t reach Backsy. Check your connection and try again.",
     );
   });
+  if (!body && path.startsWith("/refunds?") && [408, 500, 502, 503, 504].includes(res.status))
+    throw new TransientReadError("Refund service temporarily unavailable.");
   if (res.status === 401)
     throw Error("Your session expired. Please sign in again.");
   if (
@@ -140,10 +149,11 @@ async function perform(
     );
   return res.json();
 }
-export function loadRefunds() {
-  return bounded(async (signal) => {
+export function loadRefunds(active: () => boolean = () => true) {
+  return readWithRecovery(async (signal) => {
     const rows: Refund[] = [];
     while (true) {
+      if (!active() || signal.aborted) throw new Error("Request cancelled.");
       const page = await perform(
         "/refunds?limit=200&offset=" + rows.length,
         undefined,
@@ -152,7 +162,7 @@ export function loadRefunds() {
       rows.push(...page);
       if (page.length < 200) return rows;
     }
-  }, 20000);
+  }, active);
 }
 export type Refund = {
   gmail_received_at?: string | null;

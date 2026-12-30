@@ -363,7 +363,7 @@ function Dashboard() {
     load(Boolean(email));
     if (!email) return;
     let acceptCache = true;
-    const ledger = loadRefunds();
+    const ledger = loadRefunds(() => generation.current === id);
     void cached(account).then((value) => {
       if (generation.current === id && acceptCache) showSaved(value);
     });
@@ -390,6 +390,8 @@ function Dashboard() {
   }, []);
   useEffect(() => {
     if (publicDemo) return;
+    const version = generation;
+    warmServer();
     const restoreTimer = setTimeout(() => setRestoreFailed(true), 20000);
     let activeUser: string | undefined;
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -404,7 +406,7 @@ function Dashboard() {
     if (lifecycle) refresh(AppState.currentState ?? "active");
     const { data } = auth.onAuthStateChange((event, session) => {
       if (
-        event === "INITIAL_SESSION" ||
+        (event === "INITIAL_SESSION" && activeUser === undefined) ||
         event === "SIGNED_OUT" ||
         (event === "SIGNED_IN" && session?.user.id !== activeUser)
       ) {
@@ -419,6 +421,7 @@ function Dashboard() {
       }
     });
     return () => {
+      version.current++;
       clearTimeout(pending);
       clearTimeout(restoreTimer);
       lifecycle?.remove();
@@ -429,33 +432,54 @@ function Dashboard() {
   useEffect(() => {
     if (owner && !loading && !failed && !stale) remember(owner, records);
   }, [owner, loading, failed, records, stale]);
+  // Refresh in place on resume. Browser online/pageshow can arrive alongside
+  // AppState, so share one refresh and never clear a usable ledger on retry.
+  const reconnect = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!owner || loading || !failed) return;
-    const listener = AppState.addEventListener("change", (state) => {
-      if (state === "active") void sync(user, owner);
-    });
-    return () => listener.remove();
-  }, [owner, user, loading, failed, sync]);
-  useEffect(() => {
-    if (!owner || loading || failed || busy) return;
+    if (!owner || loading || busy || publicDemo) return;
     let current = true;
-    const listener = AppState.addEventListener("change", async (state) => {
-      if (state !== "active") return;
+    let running = false;
+    const version = generation.current;
+    const valid = () => current && version === generation.current;
+    async function refresh() {
+      if (!valid() || running) return;
+      running = true;
       try {
-        const latest = await loadRefunds();
-        if (current) {
+        if (failed) {
+          await sync(user, owner);
+          return;
+        }
+        const latest = await loadRefunds(valid);
+        if (valid()) {
           set(latest);
           setStale(false);
         }
       } catch {
-        if (current) setStale(true);
+        if (valid()) setStale(true);
+      } finally {
+        running = false;
       }
+    }
+    reconnect.current = refresh;
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refresh();
     });
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) void refresh();
+    };
+    if (Platform.OS === "web") {
+      window.addEventListener("online", refresh);
+      window.addEventListener("pageshow", restored);
+    }
     return () => {
       current = false;
       listener.remove();
+      if (Platform.OS === "web") {
+        window.removeEventListener("online", refresh);
+        window.removeEventListener("pageshow", restored);
+      }
     };
-  }, [owner, loading, failed, busy]);
+  }, [owner, user, loading, failed, busy, sync]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     wait(true);
@@ -1017,7 +1041,7 @@ function Dashboard() {
         )}
       </ScrollView>
     );
-  if (loading) return <Status subject={owner ? "refunds" : "account"} />;
+  if (loading) return <Status key={owner || "account"} subject={owner ? "refunds" : "account"} />;
   if (!publicDemo && !owner) return <AccountWelcome />;
   if (failed)
     return (
@@ -1162,14 +1186,14 @@ function Dashboard() {
         {stale && !modal && (
           <Pressable
             accessibilityRole="button"
-            onPress={() => sync(user, owner)}
+            onPress={() => reconnect.current()}
           >
             <Notice message="Couldn’t refresh. Showing earlier data. Tap to reconnect." />
           </Pressable>
         )}
         {!modal && message && (
-          <Pressable onPress={() => sync(user, owner)}>
-            <Notice message={message + " Tap to reload."} />
+          <Pressable onPress={() => { note(""); reconnect.current(); }}>
+            <Notice message={message + " Tap to refresh."} />
           </Pressable>
         )}
         <Rise key={page}>
@@ -3928,9 +3952,6 @@ function FollowUp({
 }
 
 function AccountWelcome() {
-  useEffect(() => {
-    warmServer();
-  }, []);
   const [title, setTitle] = useState("Sign in");
   return (
     <KeyboardAvoidingView

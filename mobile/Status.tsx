@@ -54,6 +54,12 @@ export function Status({
   problem?: string;
 }) {
   const { fonts } = useTypography();
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    if (retry || subject !== "refunds") return;
+    const timer = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(timer);
+  }, [subject, retry]);
   return (
     <View
       style={{
@@ -125,7 +131,9 @@ export function Status({
         >
           {retry
             ? "COULDN’T LOAD\nYOUR " + subject.toUpperCase()
-            : "LOADING YOUR\n" + subject.toUpperCase()}
+            : slow && subject === "refunds"
+              ? "CONNECTING TO\nBACKSY…"
+              : "LOADING YOUR\n" + subject.toUpperCase()}
         </Text>
       </View>
       {retry && (
