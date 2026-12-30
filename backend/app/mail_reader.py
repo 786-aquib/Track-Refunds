@@ -1,6 +1,7 @@
 """Local, read-only Gmail discovery. Never forward raw messages to AI services."""
 
 import base64
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -307,6 +308,31 @@ def _classify(message, missed_only, payload, domain, subject, body, text):
     )
 
 
+def _gmail_get(client, path, params, *, allow_missing=False):
+    # A restricted fields mask can leave no content on empty searches.
+    # Retry once without that mask for the ID list only. Never advance the
+    # cursor on a persistent decode failure or log URLs, IDs or mail bodies.
+    kind = "message" if path.startswith("/messages/") else path[1:]
+    for attempt in range(2):
+        response = client.get(API + path, params=params)
+        if allow_missing and response.status_code == 404:
+            return None
+        response.raise_for_status()
+        try:
+            data = response.json()
+            if not isinstance(data, dict):
+                raise ValueError("Invalid Gmail response")
+            return data
+        except ValueError:
+            logging.getLogger(__name__).warning(
+                "Invalid Gmail JSON endpoint=%s attempt=%d", kind, attempt + 1
+            )
+            if attempt:
+                raise
+            if path == "/messages":
+                params = {k: v for k, v in params.items() if k != "fields"}
+
+
 def discover(client, previous, now=None):
     now = int(now or time.time())
     cutoff = now - DAYS
@@ -334,13 +360,12 @@ def discover(client, previous, now=None):
     incremental=False
     v13=mail_jobs.enabled()
     if cursor and not legacy_items and not retry and not previous.get("more") and now - checked < 86400:
-        delta = client.get(API + "/history", params={
+        changes = _gmail_get(client, "/history", {
             "startHistoryId": cursor, "maxResults": 100 if v13 else 1,
             "fields": ("historyId,history(id,messagesAdded(message(id))),nextPageToken"
                        if v13 else "historyId,history(id),nextPageToken"),
-        })
-        if delta.status_code != 404:
-            changes = delta.raise_for_status().json()
+        }, allow_missing=True)
+        if changes is not None:
             if not changes.get("history") and not changes.get("nextPageToken"):
                 return dict(seen=seen, items=items, more=False, read=0,
                             merchant_v2=True, history_id=changes.get("historyId", cursor), full_check=checked)
@@ -352,8 +377,8 @@ def discover(client, previous, now=None):
                     incremental=True
                     watermark=changes["historyId"]
     if not incremental:
-        profile = client.get(API + "/profile", params={"fields": "historyId"})
-        watermark = profile.raise_for_status().json().get("historyId")
+        profile = _gmail_get(client, "/profile", {"fields": "historyId"})
+        watermark = profile.get("historyId")
     # Never request full bodies from unfiltered history. Intersect added IDs with
     # Gmail's refund search. A stale cursor or paginated delta uses full search.
     query=QUERY
@@ -364,12 +389,12 @@ def discover(client, previous, now=None):
     params = {
         "q": f"after:{cutoff} before:{now + 1} {query}",
         "maxResults": 500,
-        "fields": "messages(id),nextPageToken",
+        "fields": "messages(id),nextPageToken,resultSizeEstimate",
     }
     read = 0
     more = False
     for page in range(10):
-        resp = client.get(API + "/messages", params=params).raise_for_status().json()
+        resp = _gmail_get(client, "/messages", params)
         for item in resp.get("messages", []):
             mid = item["id"]
             if mid in seen or (incremental and mid not in changed_ids):
@@ -377,13 +402,13 @@ def discover(client, previous, now=None):
             if read >= MAX_READ:
                 more = True
                 break
-            raw = client.get(
-                API + "/messages/" + mid,
-                params={"format": "full", "fields": "internalDate,payload"},
+            message = _gmail_get(
+                client, "/messages/" + mid,
+                {"format": "full", "fields": "internalDate,payload"},
+                allow_missing=True,
             )
-            if raw.status_code == 404:
+            if message is None:
                 continue
-            message = raw.raise_for_status().json()
             ts = int(message["internalDate"]) // 1000
             if ts < cutoff or ts > now:
                 continue

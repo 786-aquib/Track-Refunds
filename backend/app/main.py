@@ -1,6 +1,7 @@
 from app.agent import router as agent_router
 from app.insights import router as insights_router
 from app.recovery import router as recovery_router
+from fastapi.responses import HTMLResponse
 from fastapi.exceptions import RequestValidationError
 from app import operations, push, gmail, lifecycle, automation
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +29,12 @@ app.add_middleware(
     allow_methods=["GET", "PUT", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+# Search Console checks this exact URL periodically to retain ownership.
+@app.get("/googlec9505836d7ecf1ae.html", response_class=HTMLResponse, include_in_schema=False)
+def google_site_verification():
+    return "google-site-verification: googlec9505836d7ecf1ae.html"
 
 
 @app.get("/health")

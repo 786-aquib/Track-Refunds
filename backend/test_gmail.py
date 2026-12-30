@@ -294,3 +294,41 @@ class IncrementalTest(TestCase):
         self.assertEqual(calls, ["history", "profile", "messages", "new"])
         self.assertEqual(result["read"], 1)
         self.assertEqual(result["history_id"], "12")
+
+
+class GmailResponseTests(TestCase):
+    def test_empty_projection_retries_same_search(self):
+        calls = []
+        def google(request):
+            if request.url.path.endswith("/profile"):
+                return httpx.Response(200, json={"historyId": "10"})
+            calls.append(dict(request.url.params))
+            if len(calls) == 1:
+                return httpx.Response(200, content=b"")
+            return httpx.Response(200, json={"resultSizeEstimate": 0})
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            report = mail_reader.discover(client, {})
+        self.assertEqual(report["read"], 0)
+        self.assertEqual(report["history_id"], "10")
+        self.assertIn("resultSizeEstimate", calls[0].pop("fields"))
+        self.assertEqual(calls[0], calls[1])
+
+    def test_invalid_response_never_commits_empty_scan(self):
+        calls = []
+        def google(request):
+            calls.append(request)
+            return httpx.Response(200, content=b"<html>error</html>")
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            with self.assertRaises(ValueError):
+                mail_reader.discover(client, {})
+        self.assertEqual(len(calls), 2)
+
+    def test_does_not_retry_permission_errors(self):
+        calls = []
+        def google(request):
+            calls.append(request)
+            return httpx.Response(403)
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            with self.assertRaises(httpx.HTTPStatusError):
+                mail_reader.discover(client, {})
+        self.assertEqual(len(calls), 1)
