@@ -1,5 +1,5 @@
 import { releaseInfo } from "./releaseInfo";
-import { pendingMail, homeQueue, mailTime } from "./homeMail";
+import { bankStatus, pendingMail, homeQueue, mailTime } from "./homeMail";
 import { weeklyActivity } from "./weekly";
 import { returnedPin } from "./gmailReturn";
 import { PolicyLinks, removal, connections, contact } from "./Privacy";
@@ -1823,10 +1823,20 @@ function Dashboard() {
                     set((prev) => prev.map((x) => (x.id === r.id ? r : x)));
                   }}
                 />
+                <View style={{ ...card, padding: 16, gap: 6 }}>
+                  <T w={700} size={17}>Bank confirmation</T>
+                  <T w={600}>{bankStatus(selected).label}</T>
+                  <T size={13} c={gray}>
+                    Matched by bank email · {cash(bankStatus(selected).matched)} of {cash(selected.expected_paise)}
+                  </T>
+                  <T size={12} c={gray}>
+                    Merchant emails report a refund. Check your statement if a bank email is missing.
+                  </T>
+                </View>
                 {selected.credits?.map((c) => (
                   <View key={c.bank_reference} style={{ gap: 6 }}>
                     <T>
-                      {c.gmail_received_at ? "Credit email · " + mailTime(c.gmail_received_at) : c.posted_on} · {c.bank_reference}
+                      {c.gmail_received_at ? (c.bank_email_match ? "Bank match · " : "Reviewed email · ") + mailTime(c.gmail_received_at) : "Linked credit · " + c.posted_on} · {c.bank_reference}
                     </T>
                     <Button
                       soft
@@ -2821,6 +2831,7 @@ function Inbox({
 }
 
 type MailItem = {
+  review_notice?: boolean;
   received_at_ms?: number;
   due_estimated?: boolean;
   explicit_start?: boolean;
@@ -3232,8 +3243,8 @@ function GmailReview({
         <Button soft disabled={busy} label="Cancel" on={() => ask(false)} />
       </>
     );
-  const items = home || report.automation ? [] : pendingMail(
-    report.items.filter((item) => item.merchant && item.amount && item.received_at_ms), records,
+  const items = pendingMail(
+    report.items.filter((item) => (!(home || report.automation) || item.review_notice) && item.merchant && item.amount && item.received_at_ms), records,
   );
   const groups = new Map<
     string,
@@ -3273,7 +3284,7 @@ function GmailReview({
           {setup && (confirmAuto ? (
             <View style={{ ...card, padding: 14, gap: 10 }}>
               <T w={700}>Track verified emails automatically?</T>
-              <T size={13}>Future scans can add new refunds from Amazon India, Flipkart and Myntra. Verified bank credits with a matching order and merchant can mark refunds partially or fully paid. Check your bank. Undo changes in Notifications.</T>
+              <T size={13}>Future scans can add verified merchant refund notices. Verified bank credits with a matching order and merchant can mark refunds partially or fully paid. Check your bank. Undo changes in Notifications.</T>
               <Button disabled={busy} label="Enable automatic updates" on={() => action("automation", { enabled: true })} />
               <Button soft disabled={busy} label="Keep manual review" on={() => explain(false)} />
             </View>
@@ -3327,12 +3338,12 @@ function GmailReview({
           <T w={700} size={17}>Automatic updates · {report.automation ? "On" : "Off"}</T>
           <T size={13} c={gray}>
             Add new refund notices and link partial or full credits on each scan.
-            Automatic tracking skips uncertain emails. Turn it off for manual review.
+            Some notices need your confirmation before tracking begins.
           </T>
           {confirmAuto && !report.automation ? (
             <>
               <T size={13}>
-                New notices from Amazon India, Flipkart and Myntra and selected bank messages qualify only when sender checks pass. Credits need an exact
+                Merchant notices and selected bank messages qualify only when sender checks pass. Credits need an exact
                 order ID, merchant and unused bank reference. Email can be wrong.
                 Check your bank and undo changes in Notifications. No money moves.
               </T>
@@ -3427,7 +3438,7 @@ function GmailReview({
           <View key={item.id} style={{ ...card, padding: 14, gap: 9 }}>
             <View style={between}>
               <T c={gray} size={12}>
-                {item.kind === "credit" ? "Possible credit" : "Refund notice"}
+                {item.kind === "credit" ? "Possible credit" : item.review_notice ? "Unverified sender · Check order" : "Refund notice"}
               </T>
               {home && (
                 <Pressable accessibilityRole="button" disabled={busy} hitSlop={8}

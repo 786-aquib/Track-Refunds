@@ -141,6 +141,38 @@ def receipt_time(item):
     return datetime.fromtimestamp(item["received_at_ms"] / 1000, timezone.utc)
 
 
+def returned_notice(message, domain, text):
+    """A structured merchant claim can start tracking, never prove settlement."""
+    from decimal import Decimal
+    normalized = re.sub(r"[–—]", "-", text)
+    if (UNCERTAIN.search(text) or refund_evidence.FUTURE.search(text)
+            or re.search(r"(?i)\b(?:otp|verification code|not sent|never sent|will send|if we|unless|retracted|cancelled refund|refund cancelled)\b", text)):
+        return None
+    sent = re.findall(r"\b(?:we(?:['’]ve| have)?|and)\s+sent\s+" + MONEY +
+                      r"\s+back to (?:your |the )?(?:original )?(?:payment method|card|account)\b", text, re.I)
+    labels = LABELED_AMOUNT.findall(normalized)
+    names = re.findall(r"\bmerchant\s*[:-]\s*([a-z][\w&.'-]*(?: [\w&.'-]+){0,4}?)\s+(?:[-•*]\s*)?order\b", normalized, re.I)
+    orders = {o.upper() for o in ORDER.findall(normalized)}
+    if len(sent) != 1 or len(labels) != 1 or len(names) != 1 or len(orders) != 1:
+        return None
+    if not all(re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", v) for v in sent + labels):
+        return None
+    value = Decimal(sent[0].replace(",", ""))
+    if not 0 < value < 10**10 or value != Decimal(labels[0].replace(",", "")):
+        return None
+    ms = int(message["internalDate"])
+    day = datetime.fromtimestamp(ms / 1000, ZoneInfo("Asia/Kolkata")).date()
+    window = re.search(r"\bbank may take (\d{1,2}(?:\s*-\s*\d{1,2})? (?:business |working )?days?)\b", normalized, re.I)
+    timeline = window[1] if window else ""
+    order = orders.pop()
+    return dict(id=str(uuid4()), kind="refund", order=order, reference=order,
+                merchant=names[0], amount=f"{value:.2f}", sender=domain,
+                timestamp=ms // 1000, received_at_ms=ms, date=str(day), start=str(day),
+                timeline=timeline, due=str(estimate(day, timeline) or ""), due_estimated=bool(timeline),
+                explicit_start=False, status="Check details", supported=True,
+                auto_safe=False, review_notice=True)
+
+
 def classify(message, *, missed_only=False):
     payload = message["payload"]
     headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
@@ -148,6 +180,8 @@ def classify(message, *, missed_only=False):
     subject, body = headers.get("subject", ""), content(payload)
     text = subject + " " + body
     result = _classify(message, missed_only, payload, domain, subject, body, text)
+    if not (result and result.get("supported")) and "back to" in text.lower():
+        result = returned_notice(message, domain, text) or result
     import os
     if os.getenv("GMAIL_LITE_SHADOW", "1") == "1":
         try:
@@ -359,6 +393,22 @@ def discover(client, previous, now=None):
     changed_ids=None
     incremental=False
     v13=mail_jobs.enabled()
+    # Replay only the new notice rule for cached skips, never old recommendations.
+    replay = previous.get("notice_replay", False)
+    if v13 and previous.get("merchant_v2") and not previous.get("notice_v1") and not retry and seen:
+        # Ask Gmail for matching IDs first so unrelated bodies stay cached.
+        params = {"q": f'after:{cutoff} before:{now+1} -in:sent -in:drafts "back to" "merchant" "order" {{"amount returned" "refund amount" "amount refunded" "money returned" "reversal amount" "net refund"}}',
+                  "maxResults": 500, "fields": "messages(id),nextPageToken,resultSizeEstimate"}
+        for _ in range(10):
+            page = _gmail_get(client, "/messages", params)
+            for hit in page.get("messages", []):
+                mid = hit["id"]
+                if mid in seen:
+                    retry[mid] = seen.pop(mid)
+            if not page.get("nextPageToken"):
+                break
+            params["pageToken"] = page["nextPageToken"]
+        replay = bool(retry)
     if cursor and not legacy_items and not retry and not previous.get("more") and now - checked < 86400:
         changes = _gmail_get(client, "/history", {
             "startHistoryId": cursor, "maxResults": 100 if v13 else 1,
@@ -368,7 +418,7 @@ def discover(client, previous, now=None):
         if changes is not None:
             if not changes.get("history") and not changes.get("nextPageToken"):
                 return dict(seen=seen, items=items, more=False, read=0,
-                            merchant_v2=True, history_id=changes.get("historyId", cursor), full_check=checked)
+                            merchant_v2=True, notice_v1=v13, history_id=changes.get("historyId", cursor), full_check=checked)
             if v13 and not changes.get("nextPageToken") and changes.get("historyId"):
                 added={m["message"]["id"] for h in changes.get("history",[])
                        for m in h.get("messagesAdded",[])}
@@ -416,7 +466,13 @@ def discover(client, previous, now=None):
             seen[mid] = ts
             try:
                 recheck = retry.pop(mid, None) is not None
-                candidate = classify(message, missed_only=recheck)
+                if replay and recheck:
+                    old = classify(message)
+                    if not old or not old.get("review_notice"):
+                        continue
+                    candidate = old
+                else:
+                    candidate = classify(message, missed_only=recheck)
             except (
                 ValueError,
                 KeyError,
@@ -425,10 +481,12 @@ def discover(client, previous, now=None):
                 RecursionError,
             ):
                 continue
-            if v13 and (candidate or not recheck):
+            if v13 and not (replay and recheck) and (candidate or not recheck):
                 event=refund_evidence.event(message,mid,candidate)
                 if event:
                     events.append(event)
+                    if candidate and event.get("auto_safe"):
+                        candidate.pop("review_notice", None)
             if not candidate or not candidate["supported"]:
                 continue
             if candidate["reference"] and any(
@@ -452,7 +510,7 @@ def discover(client, previous, now=None):
         items=sorted(items, key=lambda x: -x["timestamp"]),
         more=more,
         read=read,
-        merchant_v2=True, merchant_retry=retry if more else {},
+        merchant_v2=True, notice_v1=v13, notice_replay=replay and more, merchant_retry=retry if more else {},
         history_id=cursor if more else watermark,
         full_check=checked if incremental or more else now,
         **({"_events":events} if v13 else {}),

@@ -332,3 +332,40 @@ class GmailResponseTests(TestCase):
             with self.assertRaises(httpx.HTTPStatusError):
                 mail_reader.discover(client, {})
         self.assertEqual(len(calls), 1)
+
+
+class ReturnedNoticeTest(TestCase):
+    body = ("We cancelled the shipment and sent ₹1,230.00 back to your original payment method. "
+            "Your bank may take 3–5 business days. Merchant – Hill Shop - Order ID – DEMO-2431 "
+            "- Original order value – ₹1,430 - Non-refundable delivery charges – ₹200 "
+            "- Amount returned – ₹1,230.00")
+
+    def test_no_payment_or_conflicting_notices(self):
+        for body in (self.body.replace("returned – ₹1,230", "returned – ₹1,231"),
+                     self.body + " Order #TEST-3333", "Refund failed. " + self.body,
+                     self.body.replace("and sent", "and never sent")):
+            item = mail_reader.classify(message(body))
+            self.assertFalse(item and item["supported"])
+
+    @patch.dict("os.environ", GMAIL_V13="1", GMAIL_V16="1")
+    def test_seen_notice_recovers_once_without_settling_or_reappearing(self):
+        now = int(time.time())
+        raw = message(self.body, 10)
+        raw["payload"]["headers"] = [dict(name="From", value="shop@gmail.com"),
+            dict(name="Authentication-Results", value="mx.google.com; dmarc=pass header.from=gmail.com")]
+        def google(req):
+            return httpx.Response(200, json={
+                "profile": {"historyId": "7"}, "history": {"historyId": "7"},
+                "messages": {"messages": [{"id": "old"}]}, "old": raw
+            }[req.url.path.split("/")[-1]])
+        with httpx.Client(transport=httpx.MockTransport(google)) as client:
+            state = mail_reader.discover(client, dict(merchant_v2=True, seen={"old": now-10}), now)
+            item, = state["items"]
+            self.assertEqual((item["merchant"], item["amount"], item["order"], item["timeline"]),
+                             ("Hill Shop", "1230.00", "DEMO-2431", "3-5 business days"))
+            self.assertTrue(item["review_notice"])
+            self.assertEqual(item["kind"], "refund")
+            self.assertFalse(item["auto_safe"])
+            self.assertEqual(state["_events"], [])
+            state["items"] = []
+            self.assertFalse(mail_reader.discover(client, state, now)["items"])

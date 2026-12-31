@@ -127,7 +127,12 @@ def list_records(model, owner: UUID, limit: int, offset: int, record_id: UUID | 
     if model is Refund:
         fields += """, received_paise, created_at, gmail_received_at, milestones, manual_log, COALESCE((
             SELECT json_agg(json_build_object('bank_reference', c.bank_reference,
-                'source', c.source, 'gmail_received_at', c.gmail_received_at, 'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
+                'source', c.source, 'bank_email_match', EXISTS (
+                    SELECT 1 FROM refund_activity a WHERE a.user_id=c.user_id AND a.refund_id=c.refund_id
+                    AND a.reference='credit:' || c.bank_reference AND a.undone_at IS NULL
+                    AND a.kind IN ('partial','completed') AND a.amount_paise=c.amount_paise
+                    AND a.gmail_received_at=c.gmail_received_at AND c.source='Gmail'
+                ), 'gmail_received_at', c.gmail_received_at, 'posted_on', c.posted_on, 'amount_paise', c.amount_paise) ORDER BY c.posted_on)
             FROM statement_credits c WHERE c.user_id=:owner AND c.refund_id=refunds.id
         ), '[]'::json) AS credits"""
     ordering = {"transactions": "posted_on DESC, id", "refunds": "created_at DESC, id"}
@@ -184,6 +189,8 @@ def confirm_amount(record_id: UUID, confirmation: Confirmation, owner: Owner):
 
 
 class StatementCredit(Input):
+    # Allow round-tripping a listed credit. Only the activity query determines provenance.
+    bank_email_match: bool | None = Field(default=None, exclude=True)
     # Allow round trips of read-only metadata. Only server-side Gmail paths set it.
     gmail_received_at: datetime | None = None
     source: Literal["Gmail", "Statement"] = "Statement"

@@ -39,3 +39,18 @@ export function mailTime(value?: number | string | null, timeZone?: string) {
     hour: "2-digit", minute: "2-digit", hour12: true, timeZone,
   });
 }
+
+export function bankStatus(refund: {
+  expected_paise: number;
+  received_paise: number;
+  credits?: { bank_email_match?: boolean; amount_paise: number }[];
+}) {
+  const matched = (refund.credits ?? []).reduce(
+    (sum, c) => sum + (c.bank_email_match === true ? c.amount_paise : 0), 0,
+  );
+  const label = matched >= refund.expected_paise ? "Full credit matched"
+    : matched > 0 ? "Partial credit matched"
+    : refund.received_paise > 0 ? "Recorded without a bank email match"
+    : "Initiated · Awaiting bank credit";
+  return { label, matched };
+}
