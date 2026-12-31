@@ -1,3 +1,5 @@
+from app import wa_chat
+from app import whatsapp
 from app.agent import router as agent_router
 from app.insights import router as insights_router
 from app.recovery import router as recovery_router
@@ -75,6 +77,8 @@ def me(user_id: UUID = Depends(current_user)):
 app.middleware("http")(operations.measure)
 app.add_exception_handler(RequestValidationError, operations.invalid)
 app.get("/ops/metrics", include_in_schema=False)(operations.metrics)
+app.include_router(whatsapp.router)
+app.include_router(wa_chat.router)
 app.include_router(push.router)
 app.include_router(router)
 app.include_router(extraction_router)
