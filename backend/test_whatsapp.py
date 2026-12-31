@@ -202,3 +202,21 @@ class ChatTests(TestCase):
             self.assertEqual(photo(json.dumps(data)).status_code,200)
             self.assertIn("TRACK 80 ZX123 Amazon",reply.await_args.args[-1])
             self.assertIn("No matching",self.ask("pending"))
+
+class DiagnosticTests(TestCase):
+    def test_private_status(self):
+        from unittest.mock import AsyncMock
+        import httpx
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch.multiple(
+                wa.settings, ops_metrics_token=SecretStr("secret"), whatsapp_phone_id="44444",
+                whatsapp_graph_version="v25.0", whatsapp_access_token=SecretStr("mock")),                 patch.object(wa.wa_chat, "enabled", return_value=True),                 patch.object(wa.httpx.AsyncClient, "get", new_callable=AsyncMock) as get:
+            url = "/ops/whatsapp?account=12345&app_id=23456"
+            self.assertEqual(client.get(url).status_code, 404)
+            get.assert_not_called()
+            get.side_effect = [httpx.Response(400, json={"error":{"code":190,"message":"private"}}),
+                               httpx.Response(200, json={"data":[{"whatsapp_business_api_data":{"id":"23456"}}]})]
+            response = client.get(url, headers={"Authorization":"Bearer secret"})
+            self.assertEqual(response.json(), {"enabled":True, "phone":400, "phone_error":190,
+                                                "subscriptions":200, "subscribed":True, "more":False})

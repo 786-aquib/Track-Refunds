@@ -56,11 +56,15 @@ async def invalid(request, exc):
     return JSONResponse({"detail": "Check the submitted fields and try again."}, status_code=422)
 
 
-def metrics(request: Request):
+def require_operator(request: Request):
     key = settings.ops_metrics_token
     if not key or not compare_digest(request.headers.get("authorization", "").encode(),
                                     ("Bearer " + key.get_secret_value()).encode()):
         raise HTTPException(404)
+
+
+def metrics(request: Request):
+    require_operator(request)
     with engine.connect() as db:
         queue = db.execute(text("""SELECT
             count(*) FILTER (WHERE monitoring AND next_scan<=now()) AS scans_due,
