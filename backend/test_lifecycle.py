@@ -118,6 +118,7 @@ class LifecycleTest(TestCase):
             self.assertEqual(c.post(path + "approve", json=body).status_code, 409)
             saved = c.get("/api/v1/refunds").json()[0]
             self.assertEqual(len(saved["credits"]), 2)
+            self.assertFalse(any(c["bank_email_match"] for c in saved["credits"]))
             self.assertEqual(saved["credits"][0]["source"], "Gmail")
             url = "/api/v1/refunds/" + notice["id"]
             for credit in saved["credits"]:

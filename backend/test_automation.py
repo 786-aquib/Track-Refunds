@@ -72,6 +72,7 @@ class AutomationTest(TestCase):
         events = self.events()
         self.assertEqual([e["kind"] for e in events], ["completed","partial","created"])
         saved = self.client.get("/api/v1/refunds").json()[0]
+        self.assertTrue(all(c["bank_email_match"] for c in saved["credits"]))
         def millis(row):
             return round(datetime.fromisoformat(row["gmail_received_at"]).timestamp() * 1000)
         self.assertEqual(millis(events[-1]), notice["received_at_ms"])

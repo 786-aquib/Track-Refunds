@@ -360,9 +360,9 @@ def status(owner: Owner, response: Response):
         reconnect=bool(link.problem and link.problem.startswith("Google access expired")),
         more=report.get("more", False),
         count=len(report.get("seen", {})),
-        # In automatic mode only actual ledger updates are user-facing.
-        items=[] if link.automate_after else [
-            i for i in report.get("items", []) if i.get("supported") and i.get("amount") and i.get("merchant")
+        items=[
+            i for i in report.get("items", []) if (not link.automate_after or i.get("review_notice"))
+            and i.get("supported") and i.get("amount") and i.get("merchant")
         ],
         incomplete=[],
     )
