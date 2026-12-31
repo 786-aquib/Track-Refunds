@@ -12,6 +12,13 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
     )
+    whatsapp_link_key: SecretStr | None = None
+    whatsapp_verify_token: SecretStr | None = None
+    whatsapp_app_secret: SecretStr | None = None
+    whatsapp_phone_id: str | None = None
+    whatsapp_test_sender: SecretStr | None = None
+    whatsapp_access_token: SecretStr | None = None
+    whatsapp_graph_version: str | None = None
     expo_access_token: SecretStr | None = None
     push_encryption_key: SecretStr | None = None
     ops_metrics_token: SecretStr | None = None

@@ -259,6 +259,89 @@ export default function App() {
     </Typography>
   );
 }
+function whatsappEntry() {
+  return Platform.OS === "web" && typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("whatsapp") === "1";
+}
+
+function WhatsAppSetup({ gmail }: { gmail: () => void }) {
+  const [state, setState] = useState<{ linked: boolean; available: boolean; expires?: string }>();
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(true);
+  async function update(action: "status" | "pair" | "disconnect") {
+    setBusy(true);
+    setError("");
+    try {
+      if (action === "pair") {
+        const result = await request("/whatsapp/pair", {
+          phone: phone.replace(/[+ ()-]/g, ""), consent: true,
+        });
+        setCode(result.code);
+        setPhone("");
+      } else {
+        if (action === "disconnect") await request("/whatsapp/disconnect", {});
+        const result = await request("/whatsapp/status");
+        if (result.linked || action === "disconnect") setCode("");
+        setState(result);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to reach WhatsApp settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    let active = true;
+    request("/whatsapp/status").then(result => {
+      if (active) setState(result);
+    }).catch(() => {
+      if (active) setError("Could not check the connection. Try again.");
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => setCode(""), 600000);
+    return () => clearTimeout(timer);
+  }, [code]);
+  return (
+    <View style={{ ...card, padding: 18, gap: 12 }}>
+      <T size={20} w={700}>WhatsApp · Private pilot</T>
+      {!!error && <T c="#ab402f">{error}</T>}
+      {!state ? (
+        <Button disabled={busy} label={busy ? "Checking connection…" : "Retry"} on={() => void update("status")} />
+      ) : state.linked ? (
+        <>
+          <T>Connected until {mailTime(state.expires)}. Send Pending, Bank Amazon or Stop in your chat.</T>
+          <Button soft disabled={busy} label="Disconnect WhatsApp" on={() => void update("disconnect")} />
+        </>
+      ) : !state.available ? (
+        <T>WhatsApp testing is not available yet. You can still set up Gmail.</T>
+      ) : code ? (
+        <>
+          <T>Send this exact line in your original Backsy chat within 10 minutes. Never share it with another person.</T>
+          <Text selectable style={{ fontSize: 17, fontWeight: "700", color: green }}>LINK {code}</Text>
+          <Button disabled={busy} label="Check connection" on={() => void update("status")} />
+          <Button soft disabled={busy} label="Cancel code" on={() => void update("disconnect")} />
+        </>
+      ) : (
+        <>
+          <T>Use your own WhatsApp number with country code. Connecting allows Backsy to send merchant names, amounts, due dates and bank match status, including Gmail-derived details, through Meta for 7 days. Anyone with chat access can see replies and add pending refunds.</T>
+          <T size={13} c={gray}>Only send redacted examples. Never share bank details or OTPs. Disconnect here or send Stop.</T>
+          <TextInput accessibilityLabel="WhatsApp number with country code" keyboardType="phone-pad"
+            placeholder="+91 …" style={{ color: ink, padding: 13, borderRadius: 16, borderWidth: 1, borderColor: line }}
+            value={phone} maxLength={24} onChangeText={setPhone} />
+          <Button disabled={busy || !/^[1-9][0-9]{7,14}$/.test(phone.replace(/[+ ()-]/g, ""))}
+            label="Allow sharing and get link code" on={() => void update("pair")} />
+        </>
+      )}
+      <Button soft label="Set up or manage Gmail" on={gmail} />
+    </View>
+  );
+}
+
 function Dashboard() {
   const { handwritten, choose } = useTypography();
   const { width } = useWindowDimensions(),
@@ -1113,6 +1196,9 @@ function Dashboard() {
           paddingBottom: 28,
         }}
       >
+        {!publicDemo && owner && !stale && whatsappEntry() && (
+            <WhatsAppSetup key={owner} gmail={() => open("Gmail discovery")} />
+          )}
         {publicDemo && (
           <T c={green} size={13}>
             Public demo · Use fictional details only. Changes reset on reload.
@@ -1900,11 +1986,17 @@ function Dashboard() {
                 />
               </>
             )}
+            {modal === "WhatsApp settings" && !publicDemo && !!owner && !stale && (
+              <WhatsAppSetup key={owner} gmail={() => open("Gmail discovery")} />
+            )}
             {modal === "Privacy & data" && (
               <>
                 <T w={700} size={19}>
                   Your data, your choice
                 </T>
+                {!publicDemo && !!owner && !stale && (
+                  <Button soft label="WhatsApp settings" on={() => open("WhatsApp settings")} />
+                )}
                 <T c={gray}>
                   Gmail is optional. Clear suggestions, pause automatic scans or
                   disconnect without removing saved refunds.
@@ -4018,13 +4110,14 @@ function AccountWelcome() {
                 color: ink,
               }}
             >
-              {"YOUR REFUNDS.\nONE PLACE."}
+              {whatsappEntry() ? "CONNECT YOUR\nWHATSAPP." : "YOUR REFUNDS.\nONE PLACE."}
             </Text>
           </View>
           <View style={{ gap: 10 }}>
             <T size={24} w={700}>
               {title}
             </T>
+            {whatsappEntry() && <T c={gray}>Sign in or create a Backsy account to connect your chat. Gmail is optional.</T>}
             <Access initial="Sign in" onTitle={setTitle} />
           </View>
         </View>

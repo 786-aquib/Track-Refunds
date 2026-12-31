@@ -85,7 +85,7 @@ async function perform(
   const res = await fetch(api + path, {
     signal,
     method:
-      ((statement || gmail || path === "/push/device" || recovery) && body) ||
+      ((statement || gmail || path.startsWith("/whatsapp/") || path === "/push/device" || recovery) && body) ||
       path === "/extract" ||
       path === "/deadline"
         ? "POST"
@@ -115,6 +115,7 @@ async function perform(
   if (
     (recovery ||
       gmail ||
+      path.startsWith("/whatsapp/") ||
       path === "/push/device" ||
       statement ||
       path === "/extract" ||

@@ -17,7 +17,7 @@ windows = OrderedDict()
 
 
 def limit(owner, path):
-    if not path.startswith(("/api/v1/insights", "/api/v1/extract", "/api/v1/recovery",
+    if not path.startswith(("/api/v1/whatsapp/", "/api/v1/insights", "/api/v1/extract", "/api/v1/recovery",
                             "/api/v1/statements", "/api/v1/gmail/scan",
                             "/api/v1/gmail/connect", "/api/v1/push")):
         return
